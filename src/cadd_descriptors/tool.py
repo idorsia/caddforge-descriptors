@@ -1,0 +1,81 @@
+"""Plugin entry point wiring descriptor submodules."""
+
+from __future__ import annotations
+
+from caddforge.core import ArtifactKind, InputPort, OutputPort, ToolPlugin
+
+from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
+from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
+from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
+from .phesa.workflow import PhesaConfig, PhesaWorkflow
+
+
+class AniPsaTool(ToolPlugin):
+    """Plugin entry class for the ANI-weighted PSA descriptor workflow."""
+
+    section = "descriptors"
+    name = "ani-psa"
+    config_cls = AniPsaConfig
+    workflow_cls = AniPsaWorkflow
+    input_ports = (
+        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False),
+    )
+
+
+class AniConformersTool(ToolPlugin):
+    """Plugin entry class for ANI re-ranked conformer generation."""
+
+    section = "descriptors"
+    name = "ani-conformers"
+    config_cls = AniConformersConfig
+    workflow_cls = AniConformersWorkflow
+    input_ports = (
+        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False),
+        InputPort(
+            "structure_file",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "structure_file",
+            required=False,
+        ),
+    )
+
+
+class ClusterMoleculesTool(ToolPlugin):
+    """Plugin entry class for molecule clustering."""
+
+    section = "descriptors"
+    name = "cluster-molecules"
+    config_cls = ClusterMoleculesConfig
+    workflow_cls = ClusterMoleculesWorkflow
+    input_ports = (InputPort("molecules", ArtifactKind.MOLECULE_COLLECTION, "input_path"),)
+
+
+class PhesaTool(ToolPlugin):
+    """Plugin entry class for PheSA similarity scoring."""
+
+    section = "descriptors"
+    name = "phesa"
+    config_cls = PhesaConfig
+    workflow_cls = PhesaWorkflow
+    input_ports = (
+        InputPort("reference_sdf", ArtifactKind.FILE, "reference_sdf"),
+        InputPort("reference_phesa_file", ArtifactKind.FILE, "reference_phesa_file"),
+        InputPort("candidates", ArtifactKind.MOLECULE_COLLECTION, "candidate_sdf_files"),
+    )
+    output_ports = (
+        OutputPort("scores", ArtifactKind.TABULAR_SCORES, "scores_csv"),
+        OutputPort("aligned_reference", ArtifactKind.FILE, "aligned_reference_sdf"),
+        OutputPort("aligned_candidates_dir", ArtifactKind.DIRECTORY, "aligned_candidates_dir"),
+        OutputPort(
+            "aligned_candidates",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "aligned_manifest_csv",
+            path_collection_column="aligned_candidate_sdf",
+        ),
+        OutputPort(
+            "merged_aligned_candidates",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "merged_aligned_candidates_sdf",
+            required=False,
+        ),
+    )
