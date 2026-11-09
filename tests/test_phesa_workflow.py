@@ -194,7 +194,7 @@ def test_phesa_smiles_reference_uses_shape_handler_for_reference_and_candidates(
     assert (config.run_directory / "results" / "results.json").exists()
     assert (config.run_directory / "results" / "scores.csv").exists()
     assert (config.run_directory / "results" / "aligned" / "reference.sdf").exists()
-    assert not (config.run_directory / "results" / "aligned" / "references").exists()
+    assert (config.run_directory / "results" / "aligned" / "references" / "candidate_1.sdf").exists()
     assert (config.run_directory / "results" / "aligned" / "candidates" / "candidate_1.sdf").exists()
     assert (config.run_directory / "results" / "aligned" / "manifest.csv").exists()
     assert result.paths["aligned_manifest_csv"].exists()
@@ -393,6 +393,7 @@ def test_phesa_tool_ports() -> None:
         "reference_sdf": "reference_sdf",
         "reference_phesa_file": "reference_phesa_file",
         "candidates": "candidate_sdf_files",
+        "candidate_smiles_file": "candidate_smiles_file",
     }
     output_ports = {port.name: port for port in PhesaTool.output_ports}
     assert output_ports["scores"].kind == ArtifactKind.TABULAR_SCORES
@@ -481,7 +482,7 @@ def test_phesa_encoded_reference_failure(tmp_path: Path, monkeypatch: pytest.Mon
         original_read = Path.read_text
 
         def read_text(path, *args, **kwargs):
-            if path == reference:
+            if path.name == reference.name:
                 raise PermissionError("unreadable")
             return original_read(path, *args, **kwargs)
 
@@ -504,3 +505,177 @@ def test_phesa_encoded_reference_failure(tmp_path: Path, monkeypatch: pytest.Mon
     assert job.status == JobStatus.FAILED
     record = json.loads((config.run_directory / "results" / "result_record.json").read_text())
     assert str(reference) in record["extra"]["error"]
+
+
+@pytest.mark.parametrize('suffix,content', [
+    ('smi', '# comment\nCCO First name\n\nCCN First name\n'),
+    ('smiles', 'CCO\tFirst name\nCCN\tFirst name\n'),
+    ('csv', 'smiles,name\nCCO,First name\nCCN,First name\n'),
+    ('tsv', 'smiles\tname\nCCO\tFirst name\nCCN\tFirst name\n'),
+])
+def test_file_inputs_progress_and_pairs(tmp_path, monkeypatch, suffix, content):
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    source = tmp_path / f'candidates.{suffix}'
+    source.write_text(content)
+    config = PhesaConfig(reference_smiles='CCO', candidate_smiles_file=source,
+                         run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite')
+    workflow = PhesaWorkflow(config)
+    job = workflow.prepare_job()
+    result = workflow.run(job)
+    assert result.status == JobStatus.COMPLETED
+    rows = list(csv.DictReader(result.paths['alignment_manifest_csv'].open()))
+    assert [row['candidate_id'] for row in rows] == ['First_name', 'First_name_1']
+    assert all(Path(row['reference_file']).is_file() and Path(row['candidate_file']).is_file() for row in rows)
+    assert all(row['reference_record_index'] == row['candidate_record_index'] == '1' for row in rows)
+    progress = json.loads((config.run_directory/'results/progress.json').read_text())
+    assert progress['schema_version'] == 2 and progress['status'] == 'completed'
+    assert progress['task_counts'] == {'succeeded': 2, 'failed': 0, 'pending': 0}
+    log = (config.run_directory/'worker.log').read_text()
+    assert 'candidate_scoring' in log and 'stage ETA=' in log
+    assert json.loads(result.paths['results_json'].read_text())['candidates']
+    assert workflow.config is config
+
+
+@pytest.mark.parametrize('content', ['', 'other,name\nCCO,one\n'])
+def test_bad_file_is_terminal(tmp_path, monkeypatch, content):
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    source = tmp_path/'bad.csv'
+    source.write_text(content)
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles_file=source,
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
+    job = workflow.prepare_job()
+    with pytest.raises(ValueError):
+        workflow.run(job)
+    assert json.loads((job.run_directory/'results/result_record.json').read_text())['status'] == 'FAILED'
+    assert json.loads((job.run_directory/'results/progress.json').read_text())['status'] == 'failed'
+
+
+def test_scoring_failure_counts_as_attempt(tmp_path, monkeypatch):
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    original = FakeShapeHandler.create_descriptor
+    def create(self, mol):
+        if 'CCN' in str(mol):
+            raise ValueError('Synthetic invalid candidate')
+        return original(self, mol)
+    monkeypatch.setattr(FakeShapeHandler, 'create_descriptor', create)
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCN', 'CCC'],
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
+    result = workflow.run(workflow.prepare_job())
+    assert result.status == JobStatus.FAILED
+    assert result.metrics['candidates_succeeded'] == result.metrics['candidates_failed'] == 1
+    rows = list(csv.DictReader(result.paths['alignment_manifest_csv'].open()))
+    assert [row['outcome'] for row in rows] == ['failed', 'succeeded']
+
+
+def test_template_and_gui_metadata():
+    from cadd_descriptors.gui_extension import DescriptorsGuiExtension
+    assert PhesaConfig.model_validate(PhesaConfig.example_dict())
+    spec, = DescriptorsGuiExtension.tools
+    assert spec.tool_id == 'descriptors/phesa'
+    assert len(spec.input_choices) == 2 and spec.terminal_diagnostics
+
+
+def test_allocated_publication(tmp_path, monkeypatch):
+    from caddforge.core.runtime_context import context_from_job
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCC'],
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
+    job = workflow.prepare_job()
+    context = context_from_job(job, allocated_runtime=True, scratch_dir=tmp_path/'scratch')
+    result = workflow.run(job, context)
+    rows = list(csv.DictReader(result.paths['alignment_manifest_csv'].open()))
+    assert all(str(tmp_path/'scratch') not in str(row) for row in rows)
+    assert Path(rows[0]['reference_file']).is_file()
+
+
+def test_measured_scoring_eta_excludes_reference(tmp_path, monkeypatch):
+    from caddforge.core.reporting import current_reporter
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCC', 'CCN'],
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
+    original = workflow._load_candidate
+    observed = []
+    def load(pyocl, record):
+        stage = current_reporter().active_stage
+        if record['candidate_id'] == 'candidate_1':
+            assert stage.snapshot()['eta_seconds'] is None
+            stage.started -= 10
+        else:
+            snapshot = stage.snapshot()
+            observed.append(snapshot)
+            assert snapshot['current'] == 1 and snapshot['total'] == 2
+            assert snapshot['eta_seconds'] >= 10
+        return original(pyocl, record)
+    monkeypatch.setattr(workflow, '_load_candidate', load)
+    workflow.run(workflow.prepare_job())
+    assert len(observed) == 1
+
+
+def test_publication_failure_retains_allocated_evidence(tmp_path, monkeypatch):
+    from caddforge.core.runtime_context import context_from_job
+    import cadd_descriptors.phesa.workflow as module
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCC'],
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
+    job = workflow.prepare_job()
+    context = context_from_job(job, allocated_runtime=True, scratch_dir=tmp_path/'scratch')
+    monkeypatch.setattr(module, 'publish_closed_tree', lambda *args: SimpleNamespace(complete=False))
+    with pytest.raises(OSError, match='publication'):
+        workflow.run(job, context)
+    assert (context.scratch_dir/'.caddforge-retain').is_file()
+    assert (context.scratch_dir/f'phesa_{job.id}/results/alignments.csv').is_file()
+    assert job.status == JobStatus.FAILED
+
+
+def test_actual_cli_template_is_complete():
+    from typer.testing import CliRunner
+    from caddforge.cli.main import app
+    import yaml
+    response = CliRunner().invoke(app, ['show-config', 'descriptors', 'phesa'])
+    assert response.exit_code == 0, response.output
+    data = yaml.safe_load(response.output)
+    assert set(data) == set(PhesaConfig.model_fields)
+    PhesaConfig.model_validate(data)
+
+
+def test_reporting_settings_retained_for_managed_execution(tmp_path):
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCC'],
+        run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite',
+        progress_update_interval_seconds=0.25, heartbeat_interval_seconds=0.5, log_sync_interval_seconds=0.75))
+    job = workflow.prepare_job()
+    assert job.metadata['reporting'] == dict(progress_update_interval_seconds=0.25,
+        heartbeat_interval_seconds=0.5, log_sync_interval_seconds=0.75)
+
+
+@pytest.mark.parametrize('field', [
+    'reference_sdf', 'reference_phesa_file', 'candidate_smiles_file', 'candidate_sdf_files',
+])
+def test_allocated_staging_accepts_runtime_string_paths(tmp_path, monkeypatch, field):
+    """Rebound paths survive worker serialization without requiring Pydantic coercion."""
+    import pickle
+    from caddforge.core.runtime_context import context_from_job
+
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    source = tmp_path / ('input.smi' if field == 'candidate_smiles_file' else 'input.sdf')
+    if field == 'candidate_smiles_file':
+        source.write_text('CCN named candidate\n')
+    elif field == 'reference_phesa_file':
+        source.write_text('encoded reference')
+        monkeypatch.setattr(FakeShapeHandler, 'decode', lambda self, value: 'decoded', raising=False)
+    else:
+        _write_sdf(source, [('CCN', 'candidate')])
+    inputs = {'reference_smiles': 'CCO', 'candidate_smiles': ['CCC']}
+    inputs.pop('reference_smiles' if field.startswith('reference') else 'candidate_smiles')
+    inputs[field] = [source] if field == 'candidate_sdf_files' else source
+    config = PhesaConfig(**inputs, run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite')
+    # Reproduce a runtime assignment after initial model validation.
+    setattr(config, field, [str(source), source] if field == 'candidate_sdf_files' else str(source))
+    workflow = pickle.loads(pickle.dumps(PhesaWorkflow(config)))
+    job = workflow.prepare_job()
+    context = context_from_job(job, allocated_runtime=True, scratch_dir=tmp_path/'scratch')
+    result = workflow.run(job, context)
+    assert result.status == JobStatus.COMPLETED
+    assert result.metrics['candidates_succeeded'] == (2 if field == 'candidate_sdf_files' else 1)
+    assert result.paths['alignment_manifest_csv'].is_file()
+    assert isinstance(getattr(workflow.config, field)[0] if field == 'candidate_sdf_files'
+                      else getattr(workflow.config, field), str)

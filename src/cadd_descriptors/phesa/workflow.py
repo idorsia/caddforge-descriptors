@@ -19,6 +19,13 @@ from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
+from caddforge.core.execution import default_run_directory
+from caddforge.core.runtime_context import RuntimeContext, context_from_job
+from caddforge.core.lifecycle import execute_job
+from caddforge.core.reporting import reported_workflow, current_reporter, reporting_settings
+from caddforge.core.filesystem import copy_verified
+from caddforge.core.artifact_sync import publish_closed_tree
+from cadd_descriptors.inputs import load_smiles_file
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +49,8 @@ class PhesaConfig(BaseConfig):
         default=None,
         description="Candidate molecules as SMILES strings.",
     )
+    candidate_smiles_file: Path | None = Field(default=None, description="Candidate SMILES file (.smi, .smiles, .txt, CSV or TSV).")
+    candidate_smiles_column: str = Field(default="smiles", min_length=1, description="SMILES column in a headered CSV/TSV candidate file.")
     candidate_sdf_files: list[Path] | None = Field(
         default=None,
         description="Candidate molecule SDF files. Each molecule record is treated as one candidate.",
@@ -81,9 +90,9 @@ class PhesaConfig(BaseConfig):
         if sum(reference_sources) != 1:
             raise ValueError("Provide exactly one of: reference_smiles, reference_sdf, reference_phesa_file.")
 
-        candidate_sources = [bool(self.candidate_smiles), bool(self.candidate_sdf_files)]
+        candidate_sources = [bool(self.candidate_smiles), bool(self.candidate_sdf_files), bool(self.candidate_smiles_file)]
         if sum(candidate_sources) != 1:
-            raise ValueError("Provide exactly one of: candidate_smiles, candidate_sdf_files.")
+            raise ValueError("Provide exactly one of: candidate_smiles, candidate_sdf_files, candidate_smiles_file.")
         if self.candidate_smiles is not None and len(self.candidate_smiles) == 0:
             raise ValueError("candidate_smiles must contain at least one molecule.")
         if self.candidate_sdf_files is not None and len(self.candidate_sdf_files) == 0:
@@ -104,6 +113,8 @@ class PhesaConfig(BaseConfig):
         """Return a short candidate source label for metadata."""
         if self.candidate_smiles:
             return "inline_smiles"
+        if self.candidate_smiles_file:
+            return f"file:{self.candidate_smiles_file}"
         if self.candidate_sdf_files:
             return "sdf_files"
         return "unknown"
@@ -115,10 +126,10 @@ class PhesaConfig(BaseConfig):
         example.update(
             {
                 "reference_smiles": "CCO",
-                "reference_sdf": "reference.sdf",
-                "reference_phesa_file": "reference_phesa.txt",
+                "reference_sdf": None,
+                "reference_phesa_file": None,
                 "candidate_smiles": ["CCCO", "CCCCO"],
-                "candidate_sdf_files": ["candidate_1.sdf", "candidate_2.sdf"],
+                "candidate_sdf_files": None,
                 "max_confs": 200,
                 "pp_weight": 0.5,
                 "write_merged_aligned_candidates_sdf": False,
@@ -140,8 +151,7 @@ class PhesaWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def prepare_job(self) -> Job:
         """Build a job object with metadata and persisted config."""
@@ -155,6 +165,7 @@ class PhesaWorkflow(Workflow):
             run_directory=run_dir,
             metadata={
                 "section": self.section,
+                "reporting": reporting_settings(self.config),
                 "reference_source": self.config.reference_source(),
                 "candidate_source": self.config.candidate_source(),
                 "max_confs": self.config.max_confs,
@@ -173,18 +184,6 @@ class PhesaWorkflow(Workflow):
             json.dumps(self.config.model_dump(), indent=2, default=str),
             encoding="utf-8",
         )
-
-    def _configure_logging(self, run_dir: Path) -> None:
-        log_path = run_dir / "stdout.log"
-        handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
-
-        tool_logger = logging.getLogger("cadd_descriptors.phesa")
-        tool_logger.setLevel(logging.INFO)
-        tool_logger.handlers.clear()
-        tool_logger.addHandler(handler)
-        tool_logger.propagate = False
 
     @staticmethod
     def _load_pyocl():
@@ -257,6 +256,16 @@ class PhesaWorkflow(Workflow):
                 )
             return records
 
+        if self.config.candidate_smiles_file is not None:
+            path = self.config.candidate_smiles_file
+            mode = path.suffix.lower().lstrip(".")
+            for index, item in enumerate(load_smiles_file(path, self.config.candidate_smiles_column, format=mode), 1):
+                records.append({"candidate_id": _unique_id(item.get("name") or f"candidate_{index}"),
+                                "source_type": "smiles_file", "source": str(path),
+                                "source_record_index": int(item.get("source_record_index") or index), "source_record_name": item.get("name"),
+                                "smiles": item["smiles"], "sdf_file": None})
+            return records
+
         if self.config.candidate_sdf_files is not None:
             for idx, sdf_file in enumerate(self.config.candidate_sdf_files, start=1):
                 path = Path(sdf_file)
@@ -299,19 +308,20 @@ class PhesaWorkflow(Workflow):
     def _load_reference(self, pyocl, DescriptorHandlerShape, DescriptorHandlerShapeOneConf):
         if self.config.reference_phesa_file:
             path = self.config.reference_phesa_file
+            label = getattr(self, "_submitted_config", self.config).reference_phesa_file
             try:
                 encoded = path.read_text(encoding="utf-8").strip()
             except (OSError, UnicodeError) as exc:
-                raise ValueError(f"Could not read reference PheSA file: {path}") from exc
+                raise ValueError(f"Could not read reference PheSA file: {label}") from exc
             if not encoded:
-                raise ValueError(f"Reference PheSA file is empty: {path}")
+                raise ValueError(f"Reference PheSA file is empty: {label}")
             ref_handler = DescriptorHandlerShape()
             try:
                 ref_shape = ref_handler.decode(encoded)
             except Exception as exc:
-                raise ValueError(f"Could not decode reference PheSA file: {path}") from exc
+                raise ValueError(f"Could not decode reference PheSA file: {label}") from exc
             if ref_shape is None:
-                raise ValueError(f"Could not decode reference PheSA file: {path}")
+                raise ValueError(f"Could not decode reference PheSA file: {label}")
             return None, ref_shape, "phesa", ref_handler
 
         if self.config.reference_smiles:
@@ -438,23 +448,88 @@ class PhesaWorkflow(Workflow):
     def _write_manifest_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         PhesaWorkflow._write_scores_csv(path, rows)
 
-    def run(self, job: Job) -> Result:
-        """Execute the PheSA workflow synchronously."""
-        run_dir = job.run_directory or self._default_run_directory(job.id)
-        run_dir.mkdir(parents=True, exist_ok=True)
-        self._configure_logging(run_dir)
-        started_at = datetime.now().astimezone()
-        job.started_at = started_at
-        update_status(
-            job.id,
-            JobStatus.RUNNING,
-            started_at=started_at,
-            registry_path=self.config.registry_path,
-        )
+    def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
+        """Execute through the common lifecycle, including direct Python calls."""
+        context = context or context_from_job(job)
+        if not context.managed_execution:
+            return execute_job(job, self._execute, context, registry_path=self.config.registry_path)
+        return self._execute(job, context)
 
+    @reported_workflow("cadd_descriptors.phesa")
+    def _execute(self, job: Job, context: RuntimeContext | None = None) -> Result:
+        context = context or context_from_job(job)
+        reporter = current_reporter()
+        root = Path(job.run_directory).resolve()
+        work = context.scratch_subdir(f"phesa_{job.id}") if context.allocated_runtime else root
+        work.mkdir(parents=True, exist_ok=True)
+        reporter.stage("input_staging", summary="Retaining and staging exact PheSA inputs")
+        original = self.config
+        self._submitted_config = original
+        updates = {}
+        rewrites = {}
+        try:
+            for field in ("reference_sdf", "reference_phesa_file", "candidate_smiles_file", "candidate_sdf_files"):
+                value = getattr(original, field)
+                if value is None:
+                    continue
+                paths = value if isinstance(value, list) else [value]
+                staged = []
+                for index, source in enumerate(paths):
+                    # Runtime config rebinding may supply strings without model validation.
+                    source = Path(source)
+                    retained = root / "inputs" / "sources" / f"{field}_{index}" / source.name
+                    try:
+                        copy_verified(source, retained)
+                    except OSError as error:
+                        label = "reference PheSA file" if field == "reference_phesa_file" else field
+                        raise ValueError(f"Could not stage {label}: {source}: {error}") from error
+                    target = work / "inputs" / "sources" / f"{field}_{index}" / source.name
+                    if target != retained:
+                        copy_verified(retained, target)
+                    rewrites[str(target)] = str(source)
+                    staged.append(target)
+                updates[field] = staged if isinstance(value, list) else staged[0]
+            self.config = original.model_copy(update=updates)
+            result = self._run_science(job, work)
+            reporter.stage("publication", summary="Verifying PheSA results and alignment pairs")
+            rewrites[str(work)] = str(root)
+            def translate(value: Any) -> Any:
+                if isinstance(value, Path):
+                    return Path(translate(str(value)))
+                if isinstance(value, str):
+                    for source, destination in rewrites.items():
+                        value = value.replace(source, destination)
+                    return value
+                if isinstance(value, dict):
+                    return {key: translate(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [translate(item) for item in value]
+                return value
+            for path in (work / "results").rglob("*"):
+                if path.suffix in {".json", ".csv"} and path.name != "progress.json":
+                    content = path.read_text(encoding="utf-8")
+                    path.write_text(translate(content), encoding="utf-8")
+            result.paths = translate(result.paths)
+            result.extra = translate(result.extra)
+            report = publish_closed_tree(work / "results", root / "results")
+            if not report.complete:
+                raise OSError("PheSA result publication remains incomplete")
+            if not reporter.flush():
+                raise OSError("PheSA reporting publication remains incomplete")
+            context.request_scratch_cleanup()
+            return result
+        except BaseException:
+            context.retain_scratch("PheSA execution or publication did not finish")
+            raise
+        finally:
+            self.config = original
+
+    def _run_science(self, job: Job, run_dir: Path) -> Result:
+        """Run the unchanged native scientific protocol with observational reporting."""
+        reporter = current_reporter()
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
-        results_json_path = results_dir / "results.json"
+        results_json_path = results_dir / "phesa_results.json"
         scores_csv_path = results_dir / self.config.scores_csv_name
         aligned_dir = results_dir / self.config.aligned_dir_name
         aligned_candidates_dir = aligned_dir / "candidates"
@@ -464,9 +539,8 @@ class PhesaWorkflow(Workflow):
         aligned_candidates_dir.mkdir(parents=True, exist_ok=True)
 
         candidate_input_dir = run_dir / "inputs" / "candidates"
-        candidates = self._candidate_records(materialize_dir=candidate_input_dir)
-        job.metadata["num_candidates"] = len(candidates)
-        job.save_metadata(run_dir / "metadata.json")
+        candidates = []
+        alignment_rows = []
         candidate_results: list[dict[str, Any]] = []
         merged_candidate_sdf_blocks: list[str] = []
         failures: list[dict[str, str]] = []
@@ -474,6 +548,9 @@ class PhesaWorkflow(Workflow):
         error: Exception | None = None
 
         try:
+            reporter.stage("input_loading", summary="Reading candidate molecules")
+            candidates = self._candidate_records(materialize_dir=candidate_input_dir)
+            reporter.stage("reference_preparation", summary="Preparing reference; native conformer timing is unavailable", eta_unavailable_reason="Native reference preparation has no measurable work counter")
             pyocl = self._load_pyocl()
             DescriptorHandlerShape, DescriptorHandlerShapeOneConf = self._load_phesa_handlers()
             _ref_mol, ref_shape, reference_mode, ref_handler = self._load_reference(
@@ -486,12 +563,15 @@ class PhesaWorkflow(Workflow):
             )
 
             first_reference_written = False
-            for record in candidates:
+            progress = reporter.stage("candidate_scoring", total=len(candidates), unit="candidate attempts", summary="Scoring candidates; costs vary between molecules")
+            for index, record in enumerate(candidates, 1):
                 candidate_id = record["candidate_id"]
                 try:
+                    progress.update(index - 1, summary=f"Generating conformers for {candidate_id}", candidate_id=candidate_id, operation="conformer_generation")
                     candidate_mol = self._load_candidate(pyocl, record)
                     candidate_handler = self._candidate_handler(DescriptorHandlerShape)
                     candidate_shape = candidate_handler.create_descriptor(candidate_mol)
+                    progress.update(index - 1, summary=f"Aligning {candidate_id}", operation="alignment")
                     similarity = float(candidate_handler.get_similarity(ref_shape, candidate_shape))
                     alignment = list(candidate_handler.get_previous_alignment())
                     components = list(candidate_handler.get_previous_phesa_result())
@@ -500,6 +580,8 @@ class PhesaWorkflow(Workflow):
                     if reference_mode == "sdf":
                         self._restore_reference_sdf_frame(alignment, reference_back_transform)
 
+                    paired_reference = aligned_dir / "references" / f"{candidate_id}.sdf"
+                    self._write_stereo_sdf(pyocl, alignment[0], paired_reference)
                     candidate_sdf = aligned_candidates_dir / f"{candidate_id}.sdf"
                     if not first_reference_written:
                         self._write_stereo_sdf(pyocl, alignment[0], aligned_reference_sdf)
@@ -529,10 +611,19 @@ class PhesaWorkflow(Workflow):
                         "aligned_candidate_sdf": str(candidate_sdf),
                     }
                     candidate_results.append(row)
+                    alignment_rows.append({**row, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
+                                           "reference_file": str(paired_reference), "candidate_record_index": 1,
+                                           "reference_record_index": 1, "coordinate_frame": "input_reference_sdf" if reference_mode == "sdf" else "native_phesa_alignment",
+                                           "outcome": "succeeded", "error": ""})
                 except Exception as exc:  # pragma: no cover - per-candidate guard
                     logger.exception("PheSA failed for %s: %s", candidate_id, exc)
                     failures.append({"candidate_id": candidate_id, "error": str(exc)})
+                    alignment_rows.append({"alignment_id": candidate_id, "candidate_id": candidate_id, "outcome": "failed", "error": str(exc)})
+                finally:
+                    reporter.tasks({"succeeded": len(candidate_results), "failed": len(failures), "pending": len(candidates) - index}, label="Candidates")
+                    progress.update(index, summary=f"Processed {index}/{len(candidates)} candidates")
 
+            reporter.stage("result_preparation", summary="Writing score tables and exact alignment pairs")
             status = JobStatus.COMPLETED if candidate_results and not failures else JobStatus.FAILED
             total_values = [float(row["total_similarity"]) for row in candidate_results]
             metrics: dict[str, float | int | str] = {
@@ -562,7 +653,14 @@ class PhesaWorkflow(Workflow):
                     encoding="utf-8",
                 )
 
+            alignment_manifest = results_dir / "alignments.csv"
+            columns = list(dict.fromkeys(key for row in alignment_rows for key in row))
+            with alignment_manifest.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.DictWriter(stream, columns)
+                writer.writeheader()
+                writer.writerows(alignment_rows)
             paths = {
+                "alignment_manifest_csv": alignment_manifest,
                 "results_json": results_json_path,
                 "scores_csv": scores_csv_path,
                 "aligned_manifest_csv": aligned_manifest_csv,
@@ -601,20 +699,6 @@ class PhesaWorkflow(Workflow):
                 "candidates_failed": len(failures),
             }
         )
-
-        finished_at = datetime.now().astimezone()
-        job.finished_at = finished_at
-        job.status = status
-        job.save_metadata(run_dir / "metadata.json")
-        update_status(
-            job.id,
-            status,
-            finished_at=finished_at,
-            registry_path=self.config.registry_path,
-        )
-
-        if result_obj is not None:
-            result_obj.save(results_dir / "result_record.json")
 
         if error:
             raise error

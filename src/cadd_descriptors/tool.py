@@ -58,12 +58,14 @@ class PhesaTool(ToolPlugin):
     config_cls = PhesaConfig
     workflow_cls = PhesaWorkflow
     input_ports = (
-        InputPort("reference_sdf", ArtifactKind.FILE, "reference_sdf"),
-        InputPort("reference_phesa_file", ArtifactKind.FILE, "reference_phesa_file"),
-        InputPort("candidates", ArtifactKind.MOLECULE_COLLECTION, "candidate_sdf_files"),
+        InputPort("reference_sdf", ArtifactKind.FILE, "reference_sdf", required=False),
+        InputPort("reference_phesa_file", ArtifactKind.FILE, "reference_phesa_file", required=False),
+        InputPort("candidates", ArtifactKind.MOLECULE_COLLECTION, "candidate_sdf_files", required=False),
+        InputPort("candidate_smiles_file", ArtifactKind.FILE, "candidate_smiles_file", required=False),
     )
     output_ports = (
         OutputPort("scores", ArtifactKind.TABULAR_SCORES, "scores_csv"),
+        OutputPort("alignments", ArtifactKind.TABULAR_SCORES, "alignment_manifest_csv"),
         OutputPort("aligned_reference", ArtifactKind.FILE, "aligned_reference_sdf"),
         OutputPort("aligned_candidates_dir", ArtifactKind.DIRECTORY, "aligned_candidates_dir"),
         OutputPort(

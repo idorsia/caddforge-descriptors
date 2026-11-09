@@ -8,7 +8,7 @@ description = "Molecular descriptor workflows for the CADDForge toolbox."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "caddforge-core>=0.21.0",
+  "caddforge-core>=0.23.1.dev0",
   "rdkit>=2022.9.5",
   "torchani>=2.7.9",
   "pandas>=2.1",
@@ -39,3 +39,9 @@ source = "vcs"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cadd_descriptors"]
+
+[project.entry-points."caddforge.gui_extensions"]
+descriptors-gui = "cadd_descriptors.gui_extension:DescriptorsGuiExtension"
+
+[project.optional-dependencies]
+gui = ["caddforge-gui>=0.6.1.dev0"]

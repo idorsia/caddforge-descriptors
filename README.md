@@ -198,7 +198,7 @@ use `reference_sdf`; coordinate restoration applies only to that reference mode.
 
 ### Outputs
 For each run, artifacts are written under `runs/<date>/<job-id>/`:
-- `results/results.json`: per-candidate PheSA similarity payload
+- `results/phesa_results.json`: per-candidate PheSA similarity payload
 - `results/scores.csv`: tabular candidate scores
 - `results/aligned/reference.sdf`: aligned reference structure
 - `results/aligned/candidates/*.sdf`: aligned candidate structures
@@ -215,6 +215,54 @@ The plugin exposes:
 - output `aligned_reference` from `aligned_reference_sdf`
 - output `aligned_candidates` from `aligned_manifest_csv` using column `aligned_candidate_sdf`
 - optional output `merged_aligned_candidates` from `merged_aligned_candidates_sdf`
+
+
+### PheSA workbench and progress (unreleased)
+
+Install the coordinated current core, GUI and descriptors source builds together
+(`caddforge-descriptors[gui]`); update allocated worker environments as well. The
+workbench exposes reference SMILES/SDF/encoded descriptors and candidate inline
+SMILES, SMILES files or SDF files through the standard setup and compute controls.
+Existing running jobs do not gain instrumentation retrospectively.
+
+For a candidate file, use:
+
+```yaml
+reference_smiles: "CCO"
+candidate_smiles_file: candidates.smi
+candidate_smiles_column: smiles
+max_confs: 200
+pp_weight: 0.5
+```
+
+Run with `caddforge run descriptors phesa --config phesa.yaml`. Choose exactly one
+candidate source. `.smi`, `.smiles` and `.txt` accept one SMILES per line plus an
+optional whitespace-separated name; blank lines and comments beginning with `#`
+are ignored. CSV/TSV require a header, the configured SMILES column and optionally
+`name`. Duplicate names receive deterministic unique candidate IDs. Standard core
+gzip handling applies to declared file inputs.
+
+Both GUI monitoring and `caddforge logs <job_id> --follow` show stages, activity
+heartbeats and completed candidate attempts. The measured scoring-stage ETA starts
+after the first completed attempt, includes failed attempts, varies with molecular
+complexity and excludes scheduler waiting and later stages. Native reference and
+conformer operations have no internal work counter; activity is separate from
+scientific advancement. Reporting intervals use inherited configuration settings.
+
+The results table supports numeric similarity sorting and paginated selection.
+Each overlay loads the exact recorded candidate/reference pair with separate SDF
+record indices, retained chemistry and original alignment coordinates. SDF-reference
+mode restores the input reference frame; other modes retain the native PheSA frame.
+The representative shared reference SDF remains available, while pair-specific
+references live under `aligned/references/`. `alignment_manifest_csv` identifies
+these pairs and candidate failures. Partial success retains the existing FAILED job
+status and is displayed as incomplete diagnostics. Legacy results retain scores and
+downloads without guessing missing pair provenance.
+
+The `results_json` result path now points to `results/phesa_results.json`, avoiding
+collision with core's canonical `results/results.json`; `result_record.json` remains
+the canonical result record. Existing score CSV, aligned candidate and merged SDF
+artifacts remain available.
 
 ## Tool: `ani-conformers`
 
