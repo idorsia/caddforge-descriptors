@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,7 +8,7 @@ description = "Molecular descriptor workflows for the CADDForge toolbox."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "caddforge-core>=0.23.1.dev0",
+  "caddforge-core>=0.24.0",
   "rdkit>=2022.9.5",
   "torchani>=2.7.9",
   "pandas>=2.1",
@@ -18,7 +18,7 @@ dependencies = [
   "scikit-learn-extra>=0.3",
   "hdbscan>=0.8.33",
 ]
-dynamic = ["version"]
+version = "0.12.0"
 authors = [
   { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
   { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
@@ -34,9 +34,6 @@ descriptors-phesa = "cadd_descriptors.tool:PhesaTool"
 [tool.hatch.metadata]
 allow-direct-references = true
 
-[tool.hatch.version]
-source = "vcs"
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/cadd_descriptors"]
 
@@ -44,4 +41,4 @@ packages = ["src/cadd_descriptors"]
 descriptors-gui = "cadd_descriptors.gui_extension:DescriptorsGuiExtension"
 
 [project.optional-dependencies]
-gui = ["caddforge-gui>=0.6.1.dev0"]
+gui = ["caddforge-gui>=0.7.0"]

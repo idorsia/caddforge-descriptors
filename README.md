@@ -1,7 +1,7 @@
 # CADDForge Descriptors Plugin
 
 Install this plugin with `python -m pip install caddforge-descriptors`. It depends directly
-on `caddforge-core>=0.21.0`; Python imports and CLI commands still use `caddforge`.
+on `caddforge-core>=0.24.0`; Python imports and CLI commands still use `caddforge`.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -217,10 +217,10 @@ The plugin exposes:
 - optional output `merged_aligned_candidates` from `merged_aligned_candidates_sdf`
 
 
-### PheSA workbench and progress (unreleased)
+### PheSA workbench and progress
 
-Install the coordinated current core, GUI and descriptors source builds together
-(`caddforge-descriptors[gui]`); update allocated worker environments as well. The
+Install `caddforge-descriptors[gui]==0.12.0` with core 0.24.0 and GUI 0.7.0;
+update allocated worker environments as well. The
 workbench exposes reference SMILES/SDF/encoded descriptors and candidate inline
 SMILES, SMILES files or SDF files through the standard setup and compute controls.
 Existing running jobs do not gain instrumentation retrospectively.
