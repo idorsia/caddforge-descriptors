@@ -5,6 +5,7 @@
   "tests": [
     "tests/test_placeholder_descriptors.py",
     "tests/test_cluster_molecules_workflow.py",
+    "tests/test_dimorphite_workflow.py",
     "tests/test_phesa_workflow.py",
     "tests/test_release_metadata.py"
   ]

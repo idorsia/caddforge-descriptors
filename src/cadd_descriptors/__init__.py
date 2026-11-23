@@ -18,8 +18,22 @@ from .ani_utils import (
 )
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules import ClusterMoleculesConfig, ClusterMoleculesWorkflow
+from .dimorphite import (
+    DimorphiteConfig,
+    DimorphiteWorkflow,
+    MoleculeProtonation,
+    ProtonationSettings,
+    ProtonationVariant,
+    enumerate_protonation_states,
+)
 from .phesa import PhesaConfig, PhesaWorkflow
-from .tool import AniConformersTool, AniPsaTool, ClusterMoleculesTool, PhesaTool
+from .tool import (
+    AniConformersTool,
+    AniPsaTool,
+    ClusterMoleculesTool,
+    DimorphiteTool,
+    PhesaTool,
+)
 
 __all__ = [
     "AniPsaConfig",
@@ -29,9 +43,16 @@ __all__ = [
     "AniPsaTool",
     "AniConformersTool",
     "ClusterMoleculesTool",
+    "DimorphiteTool",
     "PhesaTool",
     "ClusterMoleculesConfig",
     "ClusterMoleculesWorkflow",
+    "DimorphiteConfig",
+    "DimorphiteWorkflow",
+    "MoleculeProtonation",
+    "ProtonationSettings",
+    "ProtonationVariant",
+    "enumerate_protonation_states",
     "PhesaConfig",
     "PhesaWorkflow",
     "ConformerSettings",
