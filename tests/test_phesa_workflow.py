@@ -15,6 +15,91 @@ from caddforge.core import ArtifactKind
 from caddforge.core.job import JobStatus
 
 
+
+def _distributed_runtime(tmp_path, monkeypatch):
+    """Use the real shared execution path with deterministic native test doubles."""
+    from caddforge.core import execution
+    from caddforge.core.tool import ToolSpec
+    import caddforge.plugins
+    import caddforge.pipeline.workflow as coordinator_module
+    import caddforge.pipeline.executor as executor_module
+    _install_fake_pyocl(monkeypatch, tmp_path)
+    spec = ToolSpec("descriptors", "phesa", PhesaConfig, PhesaWorkflow, PhesaTool())
+    original = caddforge.plugins.get_tool
+    def resolve(section, name):
+        return spec if (section, name) == ("descriptors", "phesa") else original(section, name)
+    for module in (caddforge.plugins, coordinator_module, executor_module):
+        monkeypatch.setattr(module, "get_tool", resolve)
+    build = execution.build_backend
+    monkeypatch.setattr(execution, "build_backend", lambda name, cfg, **kw: build(name, cfg, **{**kw, "local_async": False}))
+    return spec
+
+
+@pytest.mark.parametrize("mode", ["inline", "smiles_file", "csv", "tsv", "sdf", "gzip_sdf", "gzip_csv"])
+@pytest.mark.parametrize("reference_mode", ["smiles", "sdf", "encoded"])
+@pytest.mark.parametrize("chunking", [{"chunk_size": 2}, {"chunks": 2}])
+def test_distributed_phesa_matches_serial(tmp_path, monkeypatch, mode, chunking, reference_mode):
+    from caddforge.core.execution import submit_workflow, load_result_for_job
+    from caddforge.core.tool import ToolSpec
+    import caddforge.plugins
+    import caddforge.pipeline.workflow as pipeline_module
+    _distributed_runtime(tmp_path, monkeypatch)
+    monkeypatch.setattr(FakeShapeHandler, "get_previous_phesa_result", lambda self: [float(sum(map(ord, self._last_mol.label)) % 17), 0.1, 0.2, 0.3])
+    if mode == "inline":
+        inputs = {"candidate_smiles": ["CCO", "CCN", "CCC"]}
+    elif mode in {"smiles_file", "csv", "tsv"}:
+        source = tmp_path / ("library.smi" if mode == "smiles_file" else f"library.{mode}")
+        delimiter = "," if mode == "csv" else "\t"
+        source.write_text("CCO duplicate\nCCN duplicate\nCCC other\n" if mode == "smiles_file" else
+            delimiter.join(["smiles", "name"]) + "\n" + "\n".join(delimiter.join(row) for row in [("CCO", "duplicate"), ("CCN", "duplicate"), ("CCC", "other")]))
+        inputs = {"candidate_smiles_file": source}
+    else:
+        source = tmp_path / "library.sdf"
+        _write_sdf(source, [("CCO", "duplicate"), ("CCN", "duplicate"), ("CCC", None)])
+        inputs = {"candidate_sdf_files": [source]}
+    if mode.startswith("gzip_"):
+        import gzip
+        if mode == "gzip_csv":
+            source = tmp_path / "library.csv"
+            source.write_text("smiles,name\nCCO,duplicate\nCCN,duplicate\nCCC,other\n")
+        compressed = source.with_suffix(source.suffix + ".gz")
+        with gzip.open(compressed, "wb") as stream:
+            stream.write(source.read_bytes())
+        inputs = {"candidate_sdf_files": [compressed]} if mode == "gzip_sdf" else {"candidate_smiles_file": compressed}
+    reference = {"reference_smiles": "CCO"}
+    if reference_mode == "sdf":
+        path = tmp_path / "reference.sdf"
+        _write_sdf(path, [("CCO", "ref")])
+        reference = {"reference_sdf": path}
+    elif reference_mode == "encoded":
+        path = tmp_path / "reference.txt"
+        path.write_text("encoded")
+        monkeypatch.setattr(FakeShapeHandler, "decode", lambda self, value: "encoded_shape", raising=False)
+        reference = {"reference_phesa_file": path}
+    cfg = PhesaConfig(**reference, **inputs,
+        registry_path=tmp_path / "registry.sqlite", run_directory=tmp_path / "serial")
+    serial_job = submit_workflow(PhesaWorkflow(cfg), cfg, backend_name="local", input_ports=PhesaTool.input_ports)
+    serial = load_result_for_job(serial_job)
+    data = cfg.model_dump()
+    data.update(run_directory=tmp_path / "distributed", distribution={"enabled": True, **chunking})
+    distributed_cfg = PhesaConfig.model_validate(data)
+    parent = submit_workflow(PhesaWorkflow(distributed_cfg), distributed_cfg, backend_name="local")
+    result = load_result_for_job(parent)
+    assert result.status == JobStatus.COMPLETED
+    assert result.metrics == serial.metrics
+    with result.paths["scores_csv"].open() as stream:
+        pooled = list(csv.DictReader(stream))
+    with serial.paths["scores_csv"].open() as stream:
+        original = list(csv.DictReader(stream))
+    assert [r["candidate_id"] for r in pooled] == [r["candidate_id"] for r in original]
+    assert [r["source_record_index"] for r in pooled] == [r["source_record_index"] for r in original]
+    with result.paths["alignment_manifest_csv"].open() as stream:
+        for row in csv.DictReader(stream):
+            assert Path(row["candidate_file"]).is_file()
+            assert Path(row["reference_file"]).is_file()
+            assert "tasks" in Path(row["candidate_file"]).parts
+
+
 class FakeStereoMolecule:
     def __init__(self, label: str) -> None:
         self.label = label
@@ -26,6 +111,138 @@ class FakeStereoMolecule:
     def __str__(self) -> str:
         suffix = "".join(f"|{transform}" for transform in self.transforms)
         return f"{self.label}{suffix}"
+
+
+def test_distributed_collection_rejects_modified_child_scores(tmp_path, monkeypatch):
+    from caddforge.core.execution import submit_workflow, load_result_for_job
+    from caddforge.core.job import Job
+    from cadd_descriptors.phesa.distribution import collect
+    _distributed_runtime(tmp_path, monkeypatch)
+    cfg = PhesaConfig(reference_smiles="CCO", candidate_smiles=["CCN"],
+        registry_path=tmp_path / "registry.sqlite", run_directory=tmp_path / "child")
+    child = submit_workflow(PhesaWorkflow(cfg), cfg, backend_name="local", input_ports=PhesaTool.input_ports)
+    result = load_result_for_job(child)
+    assert result.status == JobStatus.COMPLETED
+    with result.paths["scores_csv"].open("a") as stream:
+        stream.write("modified scientific scores\n")
+    parent = Job("collection", "phesa", run_directory=tmp_path / "parent")
+    with pytest.raises(ValueError, match="artifact content changed"):
+        collect(parent, cfg, [child])
+
+
+def test_distribution_preparation_failure_is_terminal_and_owned(tmp_path, monkeypatch):
+    from caddforge.core.execution import submit_workflow, load_result_for_job
+    from caddforge.core.job_registry import get_job_tree
+    _distributed_runtime(tmp_path, monkeypatch)
+    source = tmp_path / "broken.csv"
+    source.write_text("smiles,name\nCCO,first\nCCN,second\nbroken,too,many\n")
+    cfg = PhesaConfig(reference_smiles="CCO", candidate_smiles_file=source,
+        run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite",
+        distribution={"enabled": True, "chunk_size": 1})
+    parent = submit_workflow(PhesaWorkflow(cfg), cfg, backend_name="local")
+    assert load_result_for_job(parent).status == JobStatus.FAILED
+    family = get_job_tree(parent.id, registry_path=cfg.registry_path)
+    assert len(family) >= 3
+    assert all(job.status == JobStatus.FAILED for job in family)
+    assert not FakeShapeHandler.calls
+
+
+@pytest.mark.parametrize("file_source", [False, True])
+def test_distributed_resume_reuses_successful_chunks_and_collects_diagnostics(tmp_path, monkeypatch, file_source):
+    from caddforge.core import execution
+    from caddforge.core.execution import submit_workflow, load_result_for_job
+    from caddforge.core.job_resume import plan_job_resume, resume_recorded_job
+    from caddforge.core.tool import ToolSpec
+    import caddforge.plugins
+    import caddforge.pipeline.workflow as pipeline_module
+    _distributed_runtime(tmp_path, monkeypatch)
+    broken = [True]
+    attempts = []
+    create = FakeShapeHandler.create_descriptor
+    def descriptor(self, molecule):
+        attempts.append(molecule.label)
+        if molecule.label == "smiles::CCN" and broken[0]:
+            raise ValueError("synthetic candidate failure")
+        return create(self, molecule)
+    monkeypatch.setattr(FakeShapeHandler, "create_descriptor", descriptor)
+    source = tmp_path / "candidates.smi"
+    source.write_text("CCC\nCCN\nCCCC\n")
+    candidates = {"candidate_smiles_file": source} if file_source else {"candidate_smiles": ["CCC", "CCN", "CCCC"]}
+    cfg = PhesaConfig(reference_smiles="CCO", **candidates,
+        registry_path=tmp_path / "registry.sqlite", run_directory=tmp_path / "run",
+        distribution={"enabled": True, "chunk_size": 1})
+    parent = submit_workflow(PhesaWorkflow(cfg), cfg, backend_name="local")
+    result = load_result_for_job(parent)
+    assert result.status == JobStatus.FAILED
+    assert result.metrics["candidates_succeeded"] == 2
+    assert result.metrics["candidates_failed"] == 1
+    assert result.paths["scores_csv"].parent == tmp_path / "run/results"
+    before = attempts.count("smiles::CCC"), attempts.count("smiles::CCCC")
+    if file_source:
+        source.unlink()  # Recovery must use the independent retained inputs.
+    review = plan_job_resume(parent, registry_path=cfg.registry_path, runs_root=tmp_path)
+    assert review.eligible, review.blockers
+    broken[0] = False
+    resumed = resume_recorded_job(parent, registry_path=cfg.registry_path, runs_root=tmp_path,
+        expected_fingerprint=review.fingerprint, idempotency_key="distributed-phesa-recovery-test", local_async=False)
+    assert load_result_for_job(resumed).status == JobStatus.COMPLETED
+    assert resumed.id == parent.id
+    assert before == (attempts.count("smiles::CCC"), attempts.count("smiles::CCCC"))
+
+
+@pytest.mark.parametrize("durable", [False, True])
+def test_phesa_distributed_scatter_through_pipeline_entrypoints(tmp_path, monkeypatch, durable):
+    from caddforge.core import execution
+    from caddforge.core.tool import ToolSpec
+    from caddforge.pipeline.spec import PipelineSpec
+    from caddforge.pipeline.executor import PipelineExecutor
+    from caddforge.pipeline.workflow import PipelineRunConfig, PipelineWorkflow
+    import caddforge.plugins
+    import caddforge.pipeline.workflow as coordinator_module
+    import caddforge.pipeline.executor as executor_module
+    _distributed_runtime(tmp_path, monkeypatch)
+    pipeline = PipelineSpec.model_validate({"defaults": {"run_directory": str(tmp_path / "runs"), "registry_path": str(tmp_path / "registry.sqlite")},
+        "stages": [{"id": "similarity", "tool": "descriptors/phesa",
+            "config": {"reference_smiles": "CCO", "candidate_smiles": ["CCO", "CCN", "CCC"]},
+            "scatter": {"by": "candidate_smiles", "chunk_size": 2, "submission": "individual"}}]})
+    if durable:
+        cfg = PipelineRunConfig(pipeline=pipeline, registry_path=tmp_path / "registry.sqlite", run_directory=tmp_path / "runs/chain")
+        job = PipelineWorkflow(cfg).submit(local_async=False)
+        result = execution.load_result_for_job(job)
+        assert result.status == JobStatus.COMPLETED, result.to_dict()
+        manifest = json.loads(result.paths["artifact_manifest"].read_text())
+        scores = Path(manifest["artifacts"]["similarity.scores"]["path"])
+    else:
+        result = PipelineExecutor(pipeline).run()
+        scores = result.artifacts["similarity.scores"].path
+    with scores.open() as stream:
+        assert [row["candidate_id"] for row in csv.DictReader(stream)] == ["candidate_1", "candidate_2", "candidate_3"]
+
+
+def test_distributed_phesa_binds_upstream_poses_and_feeds_downstream_filter(tmp_path, monkeypatch):
+    from caddforge.pipeline.spec import PipelineSpec
+    from caddforge.pipeline.executor import PipelineExecutor
+    _distributed_runtime(tmp_path, monkeypatch)
+    source = tmp_path / "poses.sdf"
+    _write_sdf(source, [("CCO", "ligandA"), ("CCN", "ligandB"), ("CCC", "ligandC")])
+    pipeline = PipelineSpec.model_validate({"defaults": {"run_directory": str(tmp_path / "runs"), "registry_path": str(tmp_path / "registry.sqlite")},
+        "stages": [
+            {"id": "extract", "type": "poses.extract", "inputs": {"poses": "library"}},
+            {"id": "similarity", "tool": "descriptors/phesa", "inputs": {"candidates": "extract.poses"},
+             "config": {"reference_smiles": "CCO", "distribution": {"enabled": True, "chunk_size": 2}}},
+            {"id": "select", "type": "filter.tabular", "inputs": {"table": "similarity.scores"},
+             "config": {"sort_by": "total_similarity", "ascending": False, "top_n": 2}},
+        ]})
+    from caddforge.core.artifacts import ArtifactRef
+    executor = PipelineExecutor(pipeline)
+    executor.artifacts["library"] = ArtifactRef(id="library", producer_stage_id="external", kind=ArtifactKind.POSE_COLLECTION, path=source)
+    result = executor.run()
+    with result.artifacts["similarity.scores"].path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert {Path(row["source"]) for row in rows} == set(result.artifacts["extract.poses"].paths)
+    assert all(row["source_record_index"] == "1" for row in rows)
+    with result.artifacts["select.filtered_table"].path.open() as stream:
+        assert len(list(csv.DictReader(stream))) == 2
 
 
 class FakeTransform:
@@ -394,6 +611,7 @@ def test_phesa_tool_ports() -> None:
         "reference_phesa_file": "reference_phesa_file",
         "candidates": "candidate_sdf_files",
         "candidate_smiles_file": "candidate_smiles_file",
+        "candidate_records_manifest": "candidate_records_manifest",
     }
     output_ports = {port.name: port for port in PhesaTool.output_ports}
     assert output_ports["scores"].kind == ArtifactKind.TABULAR_SCORES

@@ -32,6 +32,7 @@ class DescriptorsGuiExtension:
     remote_entry = None
     tools = (GuiToolSpec(
         tool_id="descriptors/phesa", title="PheSA", category="Molecular descriptors",
+        fixed_fields={"candidate_records_manifest": None},
         description="Compare molecular shape and pharmacophores with a reference and inspect aligned molecules.",
         groups=(GuiFieldGroup("Similarity", ("max_confs", "pp_weight")),
                 GuiFieldGroup("Output options", ("scores_csv_name", "aligned_dir_name", "write_merged_aligned_candidates_sdf", "merged_aligned_candidates_sdf_name"), advanced=True)),

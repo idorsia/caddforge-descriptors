@@ -8,6 +8,8 @@ from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
 from .phesa.workflow import PhesaConfig, PhesaWorkflow
+from .phesa.distribution import prepare as prepare_phesa_chunks, collect as collect_phesa_chunks, verify as verify_phesa_chunks
+from caddforge.core import SplitContract
 
 
 class AniPsaTool(ToolPlugin):
@@ -57,17 +59,21 @@ class PhesaTool(ToolPlugin):
     name = "phesa"
     config_cls = PhesaConfig
     workflow_cls = PhesaWorkflow
+    split_contracts = tuple(SplitContract(input_field=field, prepare=prepare_phesa_chunks, collect=collect_phesa_chunks,
+                            verify=verify_phesa_chunks, retains_inputs=True, legacy_scatter=False)
+                            for field in ("candidate_smiles", "candidate_smiles_file", "candidate_sdf_files"))
     input_ports = (
         InputPort("reference_sdf", ArtifactKind.FILE, "reference_sdf", required=False),
         InputPort("reference_phesa_file", ArtifactKind.FILE, "reference_phesa_file", required=False),
         InputPort("candidates", ArtifactKind.MOLECULE_COLLECTION, "candidate_sdf_files", required=False),
         InputPort("candidate_smiles_file", ArtifactKind.FILE, "candidate_smiles_file", required=False),
+        InputPort("candidate_records_manifest", ArtifactKind.FILE, "candidate_records_manifest", required=False),
     )
     output_ports = (
         OutputPort("scores", ArtifactKind.TABULAR_SCORES, "scores_csv"),
         OutputPort("alignments", ArtifactKind.TABULAR_SCORES, "alignment_manifest_csv"),
         OutputPort("aligned_reference", ArtifactKind.FILE, "aligned_reference_sdf"),
-        OutputPort("aligned_candidates_dir", ArtifactKind.DIRECTORY, "aligned_candidates_dir"),
+        OutputPort("aligned_candidates_dir", ArtifactKind.DIRECTORY, "aligned_candidates_dir", required=False),
         OutputPort(
             "aligned_candidates",
             ArtifactKind.MOLECULE_COLLECTION,

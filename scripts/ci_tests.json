@@ -6,6 +6,8 @@
     "tests/test_placeholder_descriptors.py",
     "tests/test_cluster_molecules_workflow.py",
     "tests/test_phesa_workflow.py",
-    "tests/test_release_metadata.py"
+    "tests/test_release_metadata.py",
+    "tests/test_phesa_distribution_scale.py",
+    "tests/test_phesa_native_distribution.py"
   ]
 }

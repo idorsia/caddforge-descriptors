@@ -6,6 +6,8 @@ import csv
 import json
 import logging
 import re
+import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,11 +25,37 @@ from caddforge.core.execution import default_run_directory
 from caddforge.core.runtime_context import RuntimeContext, context_from_job
 from caddforge.core.lifecycle import execute_job
 from caddforge.core.reporting import reported_workflow, current_reporter, reporting_settings
-from caddforge.core.filesystem import copy_verified
+from caddforge.core.filesystem import copy_verified, file_sha256
 from caddforge.core.artifact_sync import publish_closed_tree
-from cadd_descriptors.inputs import load_smiles_file
+from cadd_descriptors.inputs import load_smiles_file, iter_smiles_file
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _candidate_id_store(on_disk: bool):
+    """Bound identity memory for file-backed partition preparation."""
+    if not on_disk:
+        yield set()
+        return
+    connection = sqlite3.connect("")
+    connection.execute("PRAGMA cache_size=-2048")
+    connection.execute("CREATE TABLE ids (value TEXT PRIMARY KEY)")
+    connection.execute("CREATE TABLE counters (stem TEXT PRIMARY KEY, next_value INTEGER)")
+    class Seen:
+        def __contains__(self, value):
+            return connection.execute("SELECT 1 FROM ids WHERE value=?", (value,)).fetchone() is not None
+        def add(self, value):
+            connection.execute("INSERT INTO ids VALUES (?)", (value,))
+        def next_suffix(self, stem):
+            row = connection.execute("SELECT next_value FROM counters WHERE stem=?", (stem,)).fetchone()
+            return row[0] if row else 1
+        def remember_suffix(self, stem, value):
+            connection.execute("INSERT OR REPLACE INTO counters VALUES (?, ?)", (stem, value))
+    try:
+        yield Seen()
+    finally:
+        connection.close()
 
 
 class PhesaConfig(BaseConfig):
@@ -55,6 +83,7 @@ class PhesaConfig(BaseConfig):
         default=None,
         description="Candidate molecule SDF files. Each molecule record is treated as one candidate.",
     )
+    candidate_records_manifest: Path | None = Field(default=None, description="Retained candidate records with exact identities and source mappings.")
     max_confs: int = Field(
         default=200,
         ge=1,
@@ -90,7 +119,7 @@ class PhesaConfig(BaseConfig):
         if sum(reference_sources) != 1:
             raise ValueError("Provide exactly one of: reference_smiles, reference_sdf, reference_phesa_file.")
 
-        candidate_sources = [bool(self.candidate_smiles), bool(self.candidate_sdf_files), bool(self.candidate_smiles_file)]
+        candidate_sources = [bool(self.candidate_smiles), bool(self.candidate_sdf_files), bool(self.candidate_smiles_file), bool(self.candidate_records_manifest)]
         if sum(candidate_sources) != 1:
             raise ValueError("Provide exactly one of: candidate_smiles, candidate_sdf_files, candidate_smiles_file.")
         if self.candidate_smiles is not None and len(self.candidate_smiles) == 0:
@@ -230,80 +259,99 @@ class PhesaWorkflow(Workflow):
         return None
 
     def _candidate_records(self, materialize_dir: Path | None = None) -> list[dict[str, Any]]:
-        records: list[dict[str, Any]] = []
-        used_ids: set[str] = set()
-
-        def _unique_id(base: str) -> str:
-            stem = self._slugify(base)
-            candidate = stem
-            counter = 1
-            while candidate in used_ids:
-                candidate = f"{stem}_{counter}"
-                counter += 1
-            used_ids.add(candidate)
-            return candidate
-
-        if self.config.candidate_smiles is not None:
-            for idx, smiles in enumerate(self.config.candidate_smiles, start=1):
-                records.append(
-                    {
-                        "candidate_id": _unique_id(f"candidate_{idx}"),
-                        "source_type": "smiles",
-                        "source": smiles,
-                        "smiles": smiles,
-                        "sdf_file": None,
-                    }
-                )
+        if self.config.candidate_records_manifest:
+            with self.config.candidate_records_manifest.open() as stream:
+                records = [json.loads(line) for line in stream if line.strip()]
+            for record in records:
+                candidate_id = record.get("candidate_id")
+                if not isinstance(candidate_id, str) or candidate_id != self._slugify(candidate_id):
+                    raise ValueError("Invalid candidate identity in retained manifest")
+                if record.get("sdf_file") and materialize_dir is not None:
+                    if file_sha256(Path(record["sdf_file"])) != record.get("sdf_sha256"):
+                        raise ValueError("Retained candidate content changed")
+                    target = materialize_dir / f"{record['candidate_id']}.sdf"
+                    copy_verified(Path(record["sdf_file"]), target)
+                    record["sdf_file"] = target
             return records
+        return list(self._iter_candidate_records(materialize_dir))
 
-        if self.config.candidate_smiles_file is not None:
-            path = self.config.candidate_smiles_file
-            mode = path.suffix.lower().lstrip(".")
-            for index, item in enumerate(load_smiles_file(path, self.config.candidate_smiles_column, format=mode), 1):
-                records.append({"candidate_id": _unique_id(item.get("name") or f"candidate_{index}"),
-                                "source_type": "smiles_file", "source": str(path),
-                                "source_record_index": int(item.get("source_record_index") or index), "source_record_name": item.get("name"),
-                                "smiles": item["smiles"], "sdf_file": None})
-            return records
+    def _iter_candidate_records(self, materialize_dir: Path | None = None, *, disk_ids: bool = False):
+        """Yield candidates in source order so partitioning never loads an SDF library."""
+        with _candidate_id_store(materialize_dir is not None or disk_ids) as used_ids:
+            suffixes: dict[str, int] = {}
 
-        if self.config.candidate_sdf_files is not None:
-            for idx, sdf_file in enumerate(self.config.candidate_sdf_files, start=1):
-                path = Path(sdf_file)
-                if not path.exists():
-                    raise ValueError(f"Candidate SDF file not found: {path}")
-                supplier = Chem.SDMolSupplier(str(path), removeHs=False)
-                file_records = 0
-                for record_index, mol in enumerate(supplier, start=1):
-                    if mol is None:
-                        continue
-                    file_records += 1
-                    record_name = self._sdf_record_name(mol)
-                    candidate_id = _unique_id(record_name or f"{path.stem or f'candidate_{idx}'}_{record_index}")
-                    candidate_sdf = path
-                    if materialize_dir is not None:
-                        candidate_sdf = materialize_dir / f"{candidate_id}.sdf"
-                        candidate_sdf.parent.mkdir(parents=True, exist_ok=True)
-                        writer = Chem.SDWriter(str(candidate_sdf))
-                        try:
-                            writer.write(mol)
-                        finally:
-                            writer.close()
-                    records.append(
-                        {
-                            "candidate_id": candidate_id,
-                            "source_type": "sdf",
-                            "source": str(path),
-                            "source_record_index": record_index,
-                            "source_record_name": record_name,
-                            "smiles": None,
-                            "sdf_file": candidate_sdf,
+            def _unique_id(base: str) -> str:
+                stem = self._slugify(base)
+                candidate = stem
+                counter = used_ids.next_suffix(stem) if hasattr(used_ids, "next_suffix") else suffixes.get(stem, 1)
+                while candidate in used_ids:
+                    candidate = f"{stem}_{counter}"
+                    counter += 1
+                if counter > 1:
+                    if hasattr(used_ids, "remember_suffix"):
+                        used_ids.remember_suffix(stem, counter)
+                    else:
+                        suffixes[stem] = counter
+                used_ids.add(candidate)
+                return candidate
+
+            if self.config.candidate_smiles is not None:
+                for idx, smiles in enumerate(self.config.candidate_smiles, start=1):
+                    yield {
+                            "candidate_id": _unique_id(f"candidate_{idx}"),
+                            "source_type": "smiles",
+                            "source": smiles,
+                            "smiles": smiles,
+                            "sdf_file": None,
                         }
-                    )
-                if file_records == 0:
-                    raise ValueError(f"No valid molecules could be read from candidate SDF file: {path}")
-            return records
+                return
 
-        raise ValueError("No candidates configured.")
+            if self.config.candidate_smiles_file is not None:
+                path = self.config.candidate_smiles_file
+                mode = path.suffix.lower().lstrip(".")
+                for index, item in enumerate(iter_smiles_file(path, self.config.candidate_smiles_column, format=mode), 1):
+                    yield {"candidate_id": _unique_id(item.get("name") or f"candidate_{index}"),
+                                    "source_type": "smiles_file", "source": str(path),
+                                    "source_record_index": int(item.get("source_record_index") or index), "source_record_name": item.get("name"),
+                                    "smiles": item["smiles"], "sdf_file": None}
+                return
+
+            if self.config.candidate_sdf_files is not None:
+                for idx, sdf_file in enumerate(self.config.candidate_sdf_files, start=1):
+                    path = Path(sdf_file)
+                    if not path.exists():
+                        raise ValueError(f"Candidate SDF file not found: {path}")
+                    supplier = Chem.SDMolSupplier(str(path), removeHs=False)
+                    file_records = 0
+                    for record_index, mol in enumerate(supplier, start=1):
+                        if mol is None:
+                            continue
+                        file_records += 1
+                        record_name = self._sdf_record_name(mol)
+                        candidate_id = _unique_id(record_name or f"{path.stem or f'candidate_{idx}'}_{record_index}")
+                        candidate_sdf = path
+                        if materialize_dir is not None:
+                            candidate_sdf = materialize_dir / f"{candidate_id}.sdf"
+                            candidate_sdf.parent.mkdir(parents=True, exist_ok=True)
+                            writer = Chem.SDWriter(str(candidate_sdf))
+                            try:
+                                writer.write(mol)
+                            finally:
+                                writer.close()
+                        yield {
+                                "candidate_id": candidate_id,
+                                "source_type": "sdf",
+                                "source": str(path),
+                                "source_record_index": record_index,
+                                "source_record_name": record_name,
+                                "smiles": None,
+                                "sdf_file": candidate_sdf,
+                            }
+                    if file_records == 0:
+                        raise ValueError(f"No valid molecules could be read from candidate SDF file: {path}")
+                return
+
+            raise ValueError("No candidates configured.")
 
     def _load_reference(self, pyocl, DescriptorHandlerShape, DescriptorHandlerShapeOneConf):
         if self.config.reference_phesa_file:
@@ -450,6 +498,8 @@ class PhesaWorkflow(Workflow):
 
     def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         """Execute through the common lifecycle, including direct Python calls."""
+        if self.config.distribution.enabled:
+            raise ValueError("Use submit_workflow for distributed execution")
         context = context or context_from_job(job)
         if not context.managed_execution:
             return execute_job(job, self._execute, context, registry_path=self.config.registry_path)
@@ -468,7 +518,7 @@ class PhesaWorkflow(Workflow):
         updates = {}
         rewrites = {}
         try:
-            for field in ("reference_sdf", "reference_phesa_file", "candidate_smiles_file", "candidate_sdf_files"):
+            for field in ("reference_sdf", "reference_phesa_file", "candidate_smiles_file", "candidate_sdf_files", "candidate_records_manifest"):
                 value = getattr(original, field)
                 if value is None:
                     continue
@@ -514,6 +564,7 @@ class PhesaWorkflow(Workflow):
             report = publish_closed_tree(work / "results", root / "results")
             if not report.complete:
                 raise OSError("PheSA result publication remains incomplete")
+            result.extra["artifact_sha256"] = {key: file_sha256(Path(path)) for key, path in result.paths.items() if Path(path).is_file()}
             if not reporter.flush():
                 raise OSError("PheSA reporting publication remains incomplete")
             context.request_scratch_cleanup()
@@ -612,6 +663,7 @@ class PhesaWorkflow(Workflow):
                     }
                     candidate_results.append(row)
                     alignment_rows.append({**row, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
+                                           "candidate_sha256": file_sha256(candidate_sdf), "reference_sha256": file_sha256(paired_reference),
                                            "reference_file": str(paired_reference), "candidate_record_index": 1,
                                            "reference_record_index": 1, "coordinate_frame": "input_reference_sdf" if reference_mode == "sdf" else "native_phesa_alignment",
                                            "outcome": "succeeded", "error": ""})

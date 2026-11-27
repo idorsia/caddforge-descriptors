@@ -22,27 +22,7 @@ def load_smiles_file(path: Path, smiles_column: str, *, format: str | None = Non
         raise ValueError(f"SMILES file not found: {path}")
 
     if format is not None:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            if format in {"csv", "tsv"}:
-                reader = csv.DictReader(stream, delimiter="\t" if format == "tsv" else ",", strict=True)
-                if not reader.fieldnames or smiles_column not in reader.fieldnames:
-                    raise ValueError(f"Column '{smiles_column}' not found in SMILES file headers: {reader.fieldnames}")
-                records = []
-                for record_index, row in enumerate(reader, 1):
-                    if None in row or any(value is None for value in row.values()):
-                        raise ValueError(f"Malformed SMILES table row {reader.line_num}")
-                    for record in normalize_smiles_records([{"smiles": row.get(smiles_column), "name": row.get("name")}]):
-                        records.append({**record, "source_record_index": str(record_index)})
-            else:
-                records = []
-                for record_index, line in enumerate(stream, 1):
-                    if not line.strip() or line.lstrip().startswith("#"):
-                        continue
-                    parts = line.strip().split(maxsplit=1)
-                    records.append({"smiles": parts[0], "name": parts[1] if len(parts) > 1 else None, "source_record_index": str(record_index)})
-        if not records:
-            raise ValueError(f"No SMILES strings could be read from {path}")
-        return records
+        return list(iter_smiles_file(path, smiles_column, format=format))
 
     content = path.read_text(encoding="utf-8").splitlines()
     if not content:
@@ -129,3 +109,28 @@ def load_structure_file(path: Path) -> list[dict[str, str | None | Chem.Mol]]:
 
 def _looks_tabular(first_line: str) -> bool:
     return "," in first_line or "\t" in first_line
+
+
+def iter_smiles_file(path: Path, smiles_column: str, *, format: str):
+    """Stream validated SMILES records with their original line/row indices."""
+    count = 0
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        if format in {"csv", "tsv"}:
+            reader = csv.DictReader(stream, delimiter="\t" if format == "tsv" else ",", strict=True)
+            if not reader.fieldnames or smiles_column not in reader.fieldnames:
+                raise ValueError(f"Column '{smiles_column}' not found in SMILES file headers: {reader.fieldnames}")
+            for index, row in enumerate(reader, 1):
+                if None in row or any(value is None for value in row.values()):
+                    raise ValueError(f"Malformed SMILES table row {reader.line_num}")
+                for record in normalize_smiles_records([{"smiles": row.get(smiles_column), "name": row.get("name")}]):
+                    count += 1
+                    yield {**record, "source_record_index": str(index)}
+        else:
+            for index, line in enumerate(stream, 1):
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                parts = line.strip().split(maxsplit=1)
+                count += 1
+                yield {"smiles": parts[0], "name": parts[1] if len(parts)>1 else None, "source_record_index": str(index)}
+    if not count:
+        raise ValueError(f"No SMILES strings could be read from {path}")
