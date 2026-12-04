@@ -220,7 +220,7 @@ The plugin exposes:
 
 ### PheSA workbench and progress
 
-Install `caddforge-descriptors[gui]==0.13.0` with core 0.25.0 and GUI 0.8.0;
+Install `caddforge-descriptors[gui]==0.14.0` with core 0.25.0 and GUI 0.8.0;
 update allocated worker environments as well. The
 workbench exposes reference SMILES/SDF/encoded descriptors and candidate inline
 SMILES, SMILES files or SDF files through the standard setup and compute controls.

@@ -19,7 +19,7 @@ dependencies = [
   "scikit-learn-extra>=0.3",
   "hdbscan>=0.8.33",
 ]
-version = "0.13.0"
+version = "0.14.0"
 authors = [
   { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
   { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
