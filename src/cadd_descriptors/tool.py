@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from caddforge.core import ArtifactKind, InputPort, OutputPort, ToolPlugin
+from caddforge.core import (
+    ArtifactKind,
+    InputPort,
+    OutputPort,
+    SplitContract,
+    ToolPlugin,
+)
 
 from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
+from caddforge.core.artifacts import InputCompressionPolicy
+
+from .dimorphite import distribution as dimorphite_distribution
+from .dimorphite.workflow import DimorphiteConfig, DimorphiteWorkflow
 from .phesa.workflow import PhesaConfig, PhesaWorkflow
 from .phesa.distribution import prepare as prepare_phesa_chunks, collect as collect_phesa_chunks, verify as verify_phesa_chunks
-from caddforge.core import SplitContract
 
 
 class AniPsaTool(ToolPlugin):
@@ -86,4 +95,53 @@ class PhesaTool(ToolPlugin):
             "merged_aligned_candidates_sdf",
             required=False,
         ),
+    )
+
+
+class DimorphiteTool(ToolPlugin):
+    """Plugin entry class for Dimorphite-DL protonation-state enumeration."""
+
+    section = "descriptors"
+    name = "dimorphite"
+    config_cls = DimorphiteConfig
+    workflow_cls = DimorphiteWorkflow
+    input_ports = (
+        InputPort("records_manifest", ArtifactKind.FILE, "records_manifest", required=False),
+        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False,
+                  compression=InputCompressionPolicy.NATIVE),
+        InputPort(
+            "structure_file",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "structure_file",
+            required=False,
+            compression=InputCompressionPolicy.NATIVE,
+        ),
+    )
+    output_ports = (
+        OutputPort(
+            "protonated_smiles",
+            ArtifactKind.MOLECULE_COLLECTION,
+            "protonated_smi",
+            description="Tab-delimited SMILES file with one line per predicted state.",
+        ),
+        OutputPort(
+            "protonation_table",
+            ArtifactKind.TABULAR_SCORES,
+            "protonation_csv",
+            description="One row per predicted state, joined to its input molecule.",
+        ),
+        OutputPort(
+            "summary",
+            ArtifactKind.FILE,
+            "summary_json",
+            description="Engine version, settings and run counters.",
+        ),
+    )
+    split_contracts = tuple(
+        SplitContract(
+            input_field=field, prepare=dimorphite_distribution.prepare,
+            collect=dimorphite_distribution.collect, verify=dimorphite_distribution.verify,
+            retains_inputs=True, legacy_scatter=False,
+        )
+        for field in ("smiles_file", "structure_file")
     )

@@ -50,10 +50,16 @@ def load_smiles_file(path: Path, smiles_column: str, *, format: str | None = Non
         for row in reader:
             if not row:
                 continue
-            smiles_val = (row[0] or "").strip()
+            fields = list(row)
+            # A headerless SMILES file may separate the name with spaces rather
+            # than the detected delimiter. Splitting on the first whitespace keeps
+            # the SMILES intact instead of reading "CCO ethanol" as one molecule.
+            if len(fields) == 1 and any(char.isspace() for char in fields[0].strip()):
+                fields = fields[0].strip().split(maxsplit=1)
+            smiles_val = (fields[0] or "").strip()
             if not smiles_val or smiles_val.startswith("#"):
                 continue
-            name_val = row[1].strip() if len(row) > 1 and row[1] else None
+            name_val = fields[1].strip() if len(fields) > 1 and fields[1] else None
             records.append({"smiles": smiles_val, "name": name_val})
 
     records = normalize_smiles_records(records)

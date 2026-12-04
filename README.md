@@ -12,6 +12,7 @@ the former `caddforge` core distribution before installing renamed core and upda
 - [`ani-psa`](#tool-ani-psa)
 - [`ani-conformers`](#tool-ani-conformers)
 - [`cluster-molecules`](#tool-cluster-molecules)
+- [`dimorphite`](#tool-dimorphite)
 - [`phesa`](#tool-phesa)
 
 ## Tool: `ani-psa`
@@ -499,6 +500,179 @@ For each run, artifacts are written under `runs/<date>/<job-id>/`:
 - `results/planning.json`: k-medoids planning summary when `algorithm: kmedoids`
 - `results/result_record.json`: standardized CADDForge `Result`
 - `stdout.log`: workflow log
+
+## Tool: `dimorphite`
+
+### What it does
+The `dimorphite` tool enumerates small-molecule ionization states for a pH window
+with [Dimorphite-DL](https://github.com/durrantlab/dimorphite_dl). The workflow:
+- accepts one SMILES, an inline SMILES list, a SMILES file, or an SDF file
+- adds or removes hydrogens at detected ionizable sites using the engine's curated
+  SMARTS/pKa substructure set
+- writes one tab-delimited SMILES file of predicted states plus a provenance table
+  joining every state back to its input molecule
+- streams its outputs and reports measured stage progress, so large libraries do
+  not have to fit in memory and `caddforge logs <job-id> --follow` shows activity
+- declares pipeline ports and split contracts, so a library can be scattered over
+  shard jobs and the state tables merged again
+
+### Scientific limitations
+The output is a **prediction from substructure pKa statistics**, not a measurement
+and not a pKa calculation:
+- group-level pKa values ignore the wider molecular environment, which can shift a
+  real pKa by several units
+- the default window (pH 6.4-8.4 with `precision: 1.0`, one pKa standard deviation
+  on each side) deliberately returns several microstates per molecule; pin
+  `ph_min == ph_max` with `precision: 0.0` for one predicted state per molecule
+- tautomers are not enumerated
+- protonation changes hydrogen counts, so no 3D coordinates are produced or carried
+  over from an input SDF; generate conformers downstream (for example with
+  `ani-conformers`) when 3D structures are needed
+- a molecule the engine cannot protonate is returned unchanged through its internal
+  fallback; those molecules are reported as `engine_fallback` instead of being
+  accepted silently, because an unchanged SMILES is otherwise indistinguishable
+  from a molecule that genuinely has no ionizable site
+
+### External dependencies
+`dimorphite-dl>=2.1.0,<3` (Apache-2.0) is a declared Python dependency. No external
+command-line tools are required.
+
+### CLI usage
+```bash
+caddforge run descriptors dimorphite --config dimorphite.yaml
+```
+
+### Python API usage
+```python
+from cadd_descriptors import DimorphiteConfig, DimorphiteWorkflow
+
+# One predicted state per molecule at physiological pH.
+cfg = DimorphiteConfig.at_ph(7.4, smiles_file="library.smi", backend="local")
+
+workflow = DimorphiteWorkflow(cfg)
+job = workflow.prepare_job()
+result = workflow.run(job)
+print(result.status.value, result.metrics)
+```
+
+The engine wrapper is also usable directly, without the job infrastructure:
+
+```python
+from cadd_descriptors import ProtonationSettings, enumerate_protonation_states
+
+outcome = enumerate_protonation_states(
+    "CC(=O)Oc1ccccc1C(=O)O",
+    ProtonationSettings(ph_min=7.4, ph_max=7.4, precision=0.0),
+)
+print([(v.smiles, v.formal_charge) for v in outcome.variants])
+```
+
+### Example configs
+```yaml
+smiles_file: library.smi
+smiles_column: smiles
+ph_min: 7.4
+ph_max: 7.4
+precision: 0.0
+max_variants: 128
+validate_output: true
+canonicalize_output: true
+ignore_failed_inputs: false
+```
+
+```yaml
+# Engine defaults: enumerate every microstate in the widened window.
+structure_file: library.sdf
+ph_min: 6.4
+ph_max: 8.4
+precision: 1.0
+```
+
+### Tool-specific config options
+Only one input source must be set:
+- `smiles`
+- `smiles_list`
+- `smiles_file`
+- `structure_file`
+
+#### Input options
+- `smiles` (`str | None`): Single SMILES string.
+- `smiles_list` (`list[str] | None`): Inline batch of SMILES strings.
+- `smiles_file` (`Path | None`): SMILES input file (headerless, or CSV/TSV with a column).
+- `structure_file` (`Path | None`): Input SDF file; each record contributes its SMILES.
+- `smiles_column` (`str`, default `smiles`): Column to read from CSV/TSV SMILES input.
+
+#### Protonation options
+- `ph_min` (`float`, default `6.4`): Lower bound of the enumerated pH window.
+- `ph_max` (`float`, default `8.4`): Upper bound of the enumerated pH window.
+- `precision` (`float`, default `1.0`): pKa standard deviations added around the window.
+- `max_variants` (`int`, default `128`): Maximum states kept per input molecule.
+- `validate_output` (`bool`, default `true`): Discard states RDKit cannot re-parse.
+- `canonicalize_output` (`bool`, default `true`): Re-canonicalize states and drop duplicates.
+
+#### Run options
+- `ignore_failed_inputs` (`bool`, default `false`): Complete the job when some inputs
+  fail. Failures are always recorded; the default fails the job so a partially
+  protonated library is not mistaken for a complete one. A run where every input
+  fails always fails.
+- `smiles_filename` (`str`, default `protonated.smi`): Protonated SMILES filename under `results/`.
+- `table_filename` (`str`, default `protonation_states.csv`): Provenance table filename.
+- `summary_filename` (`str`, default `summary.json`): Run summary filename.
+- `progress_interval_seconds` (`float`, default `30.0`): Minimum interval between
+  progress and heartbeat log records.
+
+### Outputs
+For each run, artifacts are written under `runs/<date>/<job-id>/`:
+- `results/protonated.smi`: tab-delimited predicted SMILES and state ID
+- `results/protonation_states.csv`: one row per predicted state, one row per failed input
+- `results/summary.json`: engine version, settings and run counters
+- `results/result_record.json`: standardized CADDForge `Result`
+- `worker.log`: workflow events and stage progress
+
+The provenance table carries `input_source`, `input_index`, `input_id`,
+`input_name`, `input_smiles`, `variant_index`, `variant_id`, `protonated_smiles`,
+`protonation_states`, `formal_charge`, `num_variants`, `has_ionizable_site`,
+`engine_fallback`, `status` and `error`. Record and variant IDs use the
+original input position. The original name remains in `input_name`.
+Malformed records and engine fallbacks remain in the audit and count as
+failures. The SMILES output contains only successful states. Labels such as
+`BOTH` describe an ionizable site across the pH window.
+
+### Pipeline artifacts
+The plugin exposes:
+- input `smiles_file` mapped to config field `smiles_file`
+- input `structure_file` mapped to config field `structure_file`
+- output `protonated_smiles` from `protonated_smi`
+- output `protonation_table` from `protonation_csv`
+- output `summary` from `summary_json`
+
+File inputs support `distribution` and pipeline scatter with explicit `submission`. The collector publishes a single audit table and one SMILES file in original input order.
+
+```yaml
+stages:
+  - id: protonate
+    tool: descriptors/dimorphite
+    config:
+      smiles_file: data/library.smi
+      ph_min: 7.4
+      ph_max: 7.4
+      precision: 0.0
+    scatter:
+      by: smiles_file
+      submission: individual
+      chunk_size: 5000
+    outputs:
+      states: protonation_csv
+      protonated: protonated_smi
+
+  - id: anions
+    type: filter.tabular
+    inputs:
+      table: protonate.states
+    config:
+      where: "formal_charge < 0"
+```
+
 ## Compressed inputs
 
 File-based SMILES, SDF, CSV, and TSV inputs may be supplied with a trailing `.gz`. CADDForge

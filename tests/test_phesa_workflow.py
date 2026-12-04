@@ -18,7 +18,7 @@ from caddforge.core.job import JobStatus
 
 def _distributed_runtime(tmp_path, monkeypatch):
     """Use the real shared execution path with deterministic native test doubles."""
-    from caddforge.core import execution
+    from caddforge.core import execution, task_graph
     from caddforge.core.tool import ToolSpec
     import caddforge.plugins
     import caddforge.pipeline.workflow as coordinator_module
@@ -31,7 +31,12 @@ def _distributed_runtime(tmp_path, monkeypatch):
     for module in (caddforge.plugins, coordinator_module, executor_module):
         monkeypatch.setattr(module, "get_tool", resolve)
     build = execution.build_backend
-    monkeypatch.setattr(execution, "build_backend", lambda name, cfg, **kw: build(name, cfg, **{**kw, "local_async": False}))
+    # Keep both coordinator and task graph workers in this process so they
+    # see the same deterministic PyOCL doubles.
+    for module in (execution, task_graph):
+        monkeypatch.setattr(module, "build_backend", lambda name, cfg, **kw: build(
+            name, cfg, **{**kw, "local_async": False},
+        ))
     return spec
 
 

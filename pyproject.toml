@@ -10,6 +10,7 @@ requires-python = ">=3.10"
 dependencies = [
   "caddforge-core>=0.25.0",
   "rdkit>=2022.9.5",
+  "dimorphite-dl>=2.1.0,<3",
   "torchani>=2.7.9",
   "pandas>=2.1",
   "pyocl-idor>=0.8.3",
@@ -29,6 +30,7 @@ license = { text = "MIT" }
 descriptors-ani-psa = "cadd_descriptors.tool:AniPsaTool"
 descriptors-ani-conformers = "cadd_descriptors.tool:AniConformersTool"
 descriptors-cluster-molecules = "cadd_descriptors.tool:ClusterMoleculesTool"
+descriptors-dimorphite = "cadd_descriptors.tool:DimorphiteTool"
 descriptors-phesa = "cadd_descriptors.tool:PhesaTool"
 
 [tool.hatch.metadata]
