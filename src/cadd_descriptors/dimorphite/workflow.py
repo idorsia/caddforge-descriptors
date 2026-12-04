@@ -3,30 +3,29 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime
-import hashlib
 import json
 import logging
 from pathlib import Path
-import sys
-from typing import Any, TextIO
+from collections.abc import Iterator
+from typing import Any
 from uuid import uuid4
 
 from pydantic import Field, model_validator
 
 from caddforge.config import BaseConfig
 from caddforge.core.job import Job, JobStatus
-from caddforge.core.job_logs import worker_logging
-from caddforge.core.job_registry import record_job, update_status
+from caddforge.core.artifact_sync import publish_closed_tree
+from caddforge.core.compression import logical_suffix, smart_open
+from caddforge.core.execution import default_run_directory, persist_config
+from caddforge.core.filesystem import copy_verified, file_sha256
+from caddforge.core.job_registry import record_job
+from caddforge.core.lifecycle import execute_job
+from caddforge.core.reporting import reported_workflow
 from caddforge.core.progress import StageProgress
 from caddforge.core.result import Result
+from caddforge.core.runtime_context import RuntimeContext, context_from_job
 from caddforge.core.workflow import Workflow
-
-from cadd_descriptors.inputs import (
-    load_smiles_file,
-    load_structure_file,
-    records_from_smiles_list,
-)
+from rdkit import Chem
 
 from .protonation import (
     MoleculeProtonation,
@@ -34,8 +33,6 @@ from .protonation import (
     engine_version,
     enumerate_protonation_states,
 )
-
-logger = logging.getLogger(__name__)
 
 LOGGER_NAME = "cadd_descriptors.dimorphite"
 
@@ -117,6 +114,7 @@ class DimorphiteConfig(BaseConfig):
         default=None,
         description="Path to an SDF file; each record contributes its SMILES.",
     )
+    records_manifest: Path | None = None
     smiles_column: str = Field(
         default="smiles",
         description="Column name to read from a delimited SMILES file (CSV/TSV).",
@@ -190,11 +188,19 @@ class DimorphiteConfig(BaseConfig):
             bool(self.smiles_list),
             bool(self.smiles_file),
             bool(self.structure_file),
+            bool(self.records_manifest),
         ]
         if sum(provided) != 1:
             raise ValueError(
                 "Provide exactly one of: smiles, smiles_list, smiles_file, structure_file."
             )
+        filenames = (self.smiles_filename, self.table_filename, self.summary_filename)
+        if len(set(filenames)) != len(filenames) or any(
+            not name or Path(name).name != name or name in {
+                "..", "results.json", "result_record.json", "progress.json",
+            } for name in filenames
+        ):
+            raise ValueError("Dimorphite outputs require distinct filenames inside results/")
         if self.ph_min > self.ph_max:
             raise ValueError("ph_min must be less than or equal to ph_max.")
         return self
@@ -210,20 +216,44 @@ class DimorphiteConfig(BaseConfig):
             canonicalize=self.canonicalize_output,
         )
 
-    def resolved_inputs(self) -> list[dict[str, Any]]:
-        """Materialize the configured input source into SMILES records."""
-        if self.smiles:
-            return [{"smiles": self.smiles, "name": None}]
-        if self.smiles_list:
-            return list(records_from_smiles_list(self.smiles_list))
-        if self.smiles_file:
-            return list(load_smiles_file(self.smiles_file, self.smiles_column))
+    def input_records(
+        self, path: Path | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream original record identities, including failures."""
+        source = self.input_source()
+        if self.records_manifest:
+            with smart_open(path or self.records_manifest) as stream:
+                for line in stream:
+                    yield json.loads(line)
+            return
         if self.structure_file:
-            return [
-                {"smiles": record["smiles"], "name": record.get("name")}
-                for record in load_structure_file(self.structure_file)
-            ]
-        raise ValueError("No SMILES inputs resolved.")
+            with smart_open(path or self.structure_file, "rb") as stream:
+                supplier = Chem.ForwardSDMolSupplier(stream, removeHs=False)
+                for index, mol in enumerate(supplier, start=1):
+                    yield _record(source, index, Chem.MolToSmiles(mol) if mol else "",
+                                  mol.GetProp("_Name") if mol and mol.HasProp("_Name") else "",
+                                  "" if mol else "Invalid SDF record")
+            return
+        if self.smiles_file:
+            selected = path or self.smiles_file
+            suffix = logical_suffix(selected)
+            with smart_open(selected, newline="") as stream:
+                if suffix in {".csv", ".tsv"}:
+                    reader = csv.DictReader(stream, delimiter="," if suffix == ".csv" else "\t")
+                    if self.smiles_column not in (reader.fieldnames or []):
+                        raise ValueError(f"Missing SMILES column {self.smiles_column!r} in {selected}")
+                    for index, row in enumerate(reader, start=1):
+                        yield _record(source, index, row.get(self.smiles_column) or "",
+                                      row.get("name") or "")
+                else:
+                    for index, line in enumerate(stream, start=1):
+                        value = line.strip()
+                        if value and not value.startswith("#"):
+                            fields = value.split(maxsplit=1)
+                            yield _record(source, index, fields[0], fields[1] if len(fields) > 1 else "")
+            return
+        for index, value in enumerate([self.smiles] if self.smiles else self.smiles_list or [], start=1):
+            yield _record(source, index, value, "")
 
     def input_source(self) -> str:
         """Human-readable description of where inputs were loaded from."""
@@ -235,6 +265,8 @@ class DimorphiteConfig(BaseConfig):
             return f"file:{self.smiles_file}"
         if self.structure_file:
             return f"file:{self.structure_file}"
+        if self.records_manifest:
+            return "retained_records"
         return "unknown"
 
     @classmethod
@@ -244,9 +276,9 @@ class DimorphiteConfig(BaseConfig):
         example.update(
             {
                 "smiles": "CC(=O)Oc1ccccc1C(=O)O",
-                "smiles_list": ["CC(=O)O", "NCCCN"],
-                "smiles_file": "library.smi",
-                "structure_file": "library.sdf",
+                "smiles_list": None,
+                "smiles_file": None,
+                "structure_file": None,
                 "smiles_column": "smiles",
             }
         )
@@ -272,24 +304,9 @@ class DimorphiteWorkflow(Workflow):
             **_compat: Ignored, for forward compatibility with the executor.
         """
         self.config = config
-        self._resolved_inputs: list[dict[str, Any]] | None = None
 
     def _default_run_directory(self, job_id: str) -> Path:
-        if self.config.run_directory:
-            return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
-
-    def _write_config(self, path: Path) -> None:
-        path.write_text(
-            json.dumps(self.config.model_dump(), indent=2, default=str), encoding="utf-8"
-        )
-
-    def _input_records(self) -> list[dict[str, Any]]:
-        """Resolve and cache input records to avoid reading the input twice."""
-        if self._resolved_inputs is None:
-            self._resolved_inputs = self.config.resolved_inputs()
-        return self._resolved_inputs
+        return self.config.run_directory or default_run_directory(Path("runs"), job_id)
 
     def prepare_job(self) -> Job:
         """Allocate the run directory, persist metadata/config, and register the job."""
@@ -310,94 +327,52 @@ class DimorphiteWorkflow(Workflow):
             },
         )
         job.save_metadata(run_dir / "metadata.json")
-        self._write_config(run_dir / "config.json")
+        persist_config(self.config, run_dir)
         record_job(job, registry_path=self.config.registry_path)
         return job
 
-    def run(self, job: Job, context: Any | None = None) -> Result:
-        """Enumerate protonation states for every input molecule.
+    def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
+        """Use the same persistence lifecycle in Python and under a backend."""
+        if context is not None and context.managed_execution:
+            return self._run_science(job, context)
+        runtime = context or context_from_job(job)
+        return execute_job(job, self._run_science, runtime, registry_path=self.config.registry_path)
 
-        Args:
-            job: Prepared job.
-            context: Runtime context supplied by the executor; unused because the
-                workflow writes directly into the persistent run directory.
-
-        Returns:
-            Result: Standardized result with metrics and output paths.
-        """
-        run_dir = job.run_directory or self._default_run_directory(job.id)
-        run_dir.mkdir(parents=True, exist_ok=True)
-        results_dir = run_dir / "results"
+    @reported_workflow(LOGGER_NAME)
+    def _run_science(self, job: Job, context: RuntimeContext) -> Result:
+        if "shard_index" in job.metadata:
+            raise ValueError("Dimorphite scatter requires an explicit submission mode, such as individual")
+        root = context.scratch_subdir(f"dimorphite-{job.id}") if context.allocated_runtime else context.run_dir
+        results_dir = root / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
-
-        started_at = datetime.now().astimezone()
-        job.started_at = started_at
-        update_status(
-            job.id,
-            JobStatus.RUNNING,
-            started_at=started_at,
-            registry_path=self.config.registry_path,
+        source = self.config.records_manifest or self.config.smiles_file or self.config.structure_file
+        try:
+            staged = None
+            if context.allocated_runtime and source is not None:
+                staged = root / "inputs" / source.name
+                copy_verified(source, staged)
+            metrics, extra, paths = self._protonate(results_dir, logging.getLogger(LOGGER_NAME), staged)
+            extra["artifact_sha256"] = {key: file_sha256(path) for key, path in paths.items()}
+            if context.allocated_runtime:
+                report = publish_closed_tree(results_dir, context.results_dir)
+                if not report.complete:
+                    raise OSError("Dimorphite result publication remains incomplete")
+                paths = {key: context.results_dir / path.name for key, path in paths.items()}
+                context.request_scratch_cleanup()
+        except BaseException:
+            if context.allocated_runtime:
+                context.retain_scratch("Dimorphite execution or publication was interrupted")
+            raise
+        status = (
+            JobStatus.COMPLETED
+            if metrics["molecules_succeeded"]
+            and (not metrics["molecules_failed"] or self.config.ignore_failed_inputs)
+            else JobStatus.FAILED
         )
-
-        # Backends redirect stdout into the job's stdout.log, so the shared worker
-        # logging helper writes there without a second file handler competing for
-        # the same file. Running the workflow directly logs to the console.
-        stream: TextIO = sys.stdout
-        with worker_logging(
-            LOGGER_NAME, stream, heartbeat_seconds=self.config.progress_interval_seconds
-        ):
-            run_logger = logging.getLogger(LOGGER_NAME)
-            try:
-                metrics, extra, paths = self._protonate(results_dir, run_logger)
-                failed = int(metrics["molecules_failed"])
-                succeeded = int(metrics["molecules_succeeded"])
-                if succeeded == 0:
-                    status = JobStatus.FAILED
-                    run_logger.error("No input molecule could be protonated")
-                elif failed and not self.config.ignore_failed_inputs:
-                    status = JobStatus.FAILED
-                    run_logger.error(
-                        "%d input molecule(s) failed; see %s. Set ignore_failed_inputs "
-                        "to accept partial libraries.",
-                        failed,
-                        paths["protonation_csv"].name,
-                    )
-                else:
-                    status = JobStatus.COMPLETED
-            except Exception as exc:
-                run_logger.exception("Protonation-state enumeration failed")
-                status = JobStatus.FAILED
-                metrics = {"error": str(exc)}
-                extra = {"error": f"{type(exc).__name__}: {exc}"}
-                paths = {}
-
-        result = Result(
-            job_id=job.id,
-            tool_name=self.tool_name,
-            status=status,
-            metrics=metrics,
-            paths=dict(paths),
-            extra=extra,
-        )
-        result.save(results_dir / "result_record.json")
-
-        finished_at = datetime.now().astimezone()
-        job.finished_at = finished_at
-        job.status = status
-        job.metadata.update(
-            {key: metrics[key] for key in ("molecules_succeeded", "molecules_failed") if key in metrics}
-        )
-        job.save_metadata(run_dir / "metadata.json")
-        update_status(
-            job.id,
-            status,
-            finished_at=finished_at,
-            registry_path=self.config.registry_path,
-        )
-        return result
+        return Result(job.id, self.tool_name, status, metrics, paths, extra)
 
     def _protonate(
-        self, results_dir: Path, run_logger: logging.Logger
+        self, results_dir: Path, run_logger: logging.Logger, staged_input: Path | None = None
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
         """Enumerate every input molecule, streaming the outputs to disk.
 
@@ -411,16 +386,15 @@ class DimorphiteWorkflow(Workflow):
         config = self.config
         settings = config.to_protonation_settings()
         version = engine_version()
-        records = self._input_records()
+        records = config.input_records(staged_input)
         smiles_path = results_dir / config.smiles_filename
         table_path = results_dir / config.table_filename
         summary_path = results_dir / config.summary_filename
 
         run_logger.info(
-            "Enumerating protonation states with Dimorphite-DL %s for %d molecule(s): "
+            "Enumerating protonation states with Dimorphite-DL %s for an input stream: "
             "pH %.2f-%.2f, precision %.2f, max_variants %d",
             version,
-            len(records),
             settings.ph_min,
             settings.ph_max,
             settings.precision,
@@ -433,7 +407,7 @@ class DimorphiteWorkflow(Workflow):
             )
 
         counters = {
-            "molecules_total": len(records),
+            "molecules_total": 0,
             "molecules_succeeded": 0,
             "molecules_failed": 0,
             "molecules_without_ionizable_site": 0,
@@ -443,12 +417,11 @@ class DimorphiteWorkflow(Workflow):
             "duplicates_removed": 0,
         }
         failures: list[dict[str, str]] = []
-        used_ids: dict[str, int] = {}
         input_source = config.input_source()
 
         progress = StageProgress(
             "Protonating molecules",
-            total=max(len(records), 1),
+            total=None,
             logger=run_logger,
             interval_seconds=config.progress_interval_seconds,
             unit="molecules",
@@ -459,18 +432,23 @@ class DimorphiteWorkflow(Workflow):
         ) as table_handle:
             writer = csv.DictWriter(table_handle, fieldnames=list(TABLE_COLUMNS))
             writer.writeheader()
-            for index, record in enumerate(records, start=1):
-                smiles = str(record["smiles"])
-                name = record.get("name") or None
-                input_id = self._unique_input_id(name, smiles, used_ids)
-                outcome = enumerate_protonation_states(smiles, settings)
+            for completed, record in enumerate(records, start=1):
+                index = record["index"]
+                smiles = record["smiles"]
+                name = record["name"]
+                source = record["source"]
+                input_id = record["id"]
+                counters["molecules_total"] += 1
+                outcome = (
+                    MoleculeProtonation(smiles, (), error=record["error"])
+                    if record["error"] else enumerate_protonation_states(smiles, settings)
+                )
                 self._update_counters(counters, outcome)
                 if not outcome.succeeded:
-                    failures.append(
-                        {"input_id": input_id, "smiles": smiles, "error": str(outcome.error)}
-                    )
+                    if len(failures) < FAILURE_PREVIEW_LIMIT:
+                        failures.append({"input_id": input_id, "smiles": smiles, "error": str(outcome.error)})
                     writer.writerow(
-                        self._failure_row(index, input_source, input_id, name, smiles, outcome)
+                        self._failure_row(index, source, input_id, name, smiles, outcome)
                     )
                 else:
                     for variant_index, variant in enumerate(outcome.variants, start=1):
@@ -479,7 +457,7 @@ class DimorphiteWorkflow(Workflow):
                         writer.writerow(
                             {
                                 "input_index": index,
-                                "input_source": input_source,
+                                "input_source": source,
                                 "input_id": input_id,
                                 "input_name": name or "",
                                 "input_smiles": smiles,
@@ -497,7 +475,7 @@ class DimorphiteWorkflow(Workflow):
                                 "error": "",
                             }
                         )
-                progress.update(index)
+                progress.update(completed)
 
         if counters["molecules_with_engine_fallback"]:
             run_logger.warning(
@@ -533,7 +511,7 @@ class DimorphiteWorkflow(Workflow):
             "input_source": input_source,
             "counters": counters,
             "failures_preview": failures[:FAILURE_PREVIEW_LIMIT],
-            "failures_total": len(failures),
+            "failures_total": counters["molecules_failed"],
             "prediction_scope": (
                 "Predicted ionization states from Dimorphite-DL substructure pKa "
                 "statistics. Not a measurement and not a pKa calculation."
@@ -551,7 +529,7 @@ class DimorphiteWorkflow(Workflow):
             "settings": summary["settings"],
             "dimorphite_dl_version": version,
             "failures_preview": failures[:FAILURE_PREVIEW_LIMIT],
-            "failures_total": len(failures),
+            "failures_total": counters["molecules_failed"],
         }
         paths = {
             "protonated_smi": smiles_path,
@@ -565,6 +543,8 @@ class DimorphiteWorkflow(Workflow):
         """Accumulate run counters from one molecule's outcome."""
         counters["variants_rejected"] += outcome.variants_rejected
         counters["duplicates_removed"] += outcome.duplicates_removed
+        if outcome.engine_fallback:
+            counters["molecules_with_engine_fallback"] += 1
         if not outcome.succeeded:
             counters["molecules_failed"] += 1
             return
@@ -572,8 +552,6 @@ class DimorphiteWorkflow(Workflow):
         counters["variants_total"] += len(outcome.variants)
         if not outcome.has_ionizable_site:
             counters["molecules_without_ionizable_site"] += 1
-        if outcome.engine_fallback:
-            counters["molecules_with_engine_fallback"] += 1
 
     @staticmethod
     def _failure_row(
@@ -603,29 +581,11 @@ class DimorphiteWorkflow(Workflow):
             "error": str(outcome.error),
         }
 
-    @staticmethod
-    def _unique_input_id(name: str | None, smiles: str, used: dict[str, int]) -> str:
-        """Return a stable, unique identifier for one input molecule.
 
-        Downstream stages join on these identifiers, so neither a repeated nor a
-        missing input name may collapse two molecules into one record. A named
-        input keeps its name; an unnamed one is identified by a digest of its
-        SMILES rather than by its position, so the identifier survives a library
-        being scattered across shard jobs where positions restart.
 
-        Args:
-            name: Input name, when the source provided one.
-            smiles: Input SMILES, used when no name is available.
-            used: Occurrence counts of the identifiers already assigned, updated
-                in place.
-
-        Returns:
-            str: Identifier that is unique within this job.
-        """
-        base = (name or "").strip()
-        if not base:
-            digest = hashlib.sha1(smiles.encode("utf-8")).hexdigest()[:8]
-            base = f"mol_{digest}"
-        occurrence = used.get(base, 0) + 1
-        used[base] = occurrence
-        return base if occurrence == 1 else f"{base}__{occurrence}"
+def _record(source: str, index: int, smiles: str, name: str, error: str = "") -> dict[str, Any]:
+    """Use the original record position to disambiguate equal names or structures."""
+    return {
+        "source": source, "index": index, "name": name.strip(), "smiles": smiles.strip(),
+        "id": f"mol_{index}", "error": error or ("" if smiles.strip() else "Missing SMILES"),
+    }

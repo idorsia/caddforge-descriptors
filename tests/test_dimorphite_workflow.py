@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -141,10 +141,7 @@ def test_workflow_writes_states_table_and_smiles(tmp_path: Path) -> None:
     assert result.metrics["dimorphite_dl_version"]
 
     rows = read_table(result.paths["protonation_csv"])
-    assert [row["input_id"] for row in rows] == [
-        "mol_" + hashlib.sha1(ACID.encode()).hexdigest()[:8],
-        "mol_" + hashlib.sha1(NEUTRAL.encode()).hexdigest()[:8],
-    ]
+    assert [row["input_id"] for row in rows] == ["mol_1", "mol_2"]
     assert {row["status"] for row in rows} == {"ok"}
     assert {row["input_source"] for row in rows} == {"inline_smiles_list"}
     assert all(row["variant_id"].startswith(row["input_id"]) for row in rows)
@@ -175,36 +172,63 @@ def test_workflow_output_round_trips_into_the_shared_smiles_loader(tmp_path: Pat
     result = workflow.run(workflow.prepare_job())
 
     records = load_smiles_file(Path(result.paths["protonated_smi"]), "smiles")
-    expected = "mol_" + hashlib.sha1(ACID.encode()).hexdigest()[:8] + "_p1"
+    expected = "mol_1_p1"
     assert [record["name"] for record in records] == [expected]
     assert Chem.MolFromSmiles(str(records[0]["smiles"])) is not None
 
 
-def test_unnamed_ids_are_content_addressed_and_shard_independent(tmp_path: Path) -> None:
-    """Scattered shards restart their positions, so ids must not be positional."""
-    first = DimorphiteConfig(
-        smiles_list=[NEUTRAL, ACID],
-        run_directory=tmp_path / "run_a",
-        registry_path=tmp_path / "registry.sqlite",
-    )
-    second = DimorphiteConfig(
-        smiles_list=[ACID],
-        run_directory=tmp_path / "run_b",
-        registry_path=tmp_path / "registry.sqlite",
-    )
-    rows_first = read_table(
-        DimorphiteWorkflow(first).run(DimorphiteWorkflow(first).prepare_job()).paths[
-            "protonation_csv"
-        ]
-    )
-    rows_second = read_table(
-        DimorphiteWorkflow(second).run(DimorphiteWorkflow(second).prepare_job()).paths[
-            "protonation_csv"
-        ]
-    )
+@pytest.mark.parametrize("chunk_size", [1, 2])
+def test_pipeline_scatter_keeps_original_records(tmp_path: Path, monkeypatch, chunk_size: int) -> None:
+    from caddforge import plugins
+    from caddforge.cli.main import app
 
-    acid_ids = {row["input_id"] for row in rows_first + rows_second if row["input_smiles"] == ACID}
-    assert len(acid_ids) == 1
+    monkeypatch.setattr(plugins, "_iter_tool_entry_points", lambda: [])
+    monkeypatch.setenv("CADD_FORGE_DEV_PLUGINS", "cadd_descriptors.tool:DimorphiteTool")
+    import cadd_descriptors
+
+    pythonpath = str(Path(cadd_descriptors.__file__).resolve().parents[1])
+    monkeypatch.setenv("PYTHONPATH", pythonpath + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "library.smi").write_text(f"{ACID} dup\n{NEUTRAL} dup\n{ACID}\n{ACID}\n")
+    config = tmp_path / "pipeline.yaml"
+    config.write_text(yaml.safe_dump({
+        "name": "dimorphite-scatter",
+        "defaults": {"registry_path": "registry.sqlite"},
+        "stages": [
+            {"id": "ionize", "tool": "descriptors/dimorphite",
+             "config": {"smiles_file": "library.smi"},
+             "scatter": {"by": "smiles_file", "chunk_size": chunk_size, "submission": "individual"}},
+            {"id": "select", "type": "filter.tabular", "inputs": {"table": "ionize.protonation_table"},
+             "config": {"group_by": "input_id", "top_n_per_group": 1}},
+        ],
+    }))
+    run = CliRunner().invoke(app, ["pipeline", "run", "--config", str(config)])
+    assert run.exit_code == 0, run.output
+    rows = read_table(next(tmp_path.glob("runs/**/stages/select/results/filtered_scores.csv")))
+    assert {row["input_index"] for row in rows} == {"1", "2", "3", "4"}
+    assert len({row["variant_id"] for row in rows}) == 4
+
+
+def test_engine_fallback_and_invalid_sdf_are_audited(tmp_path: Path, monkeypatch) -> None:
+    from dimorphite_dl.protonate.run import Protonate
+
+    source = tmp_path / "library.sdf"
+    source.write_text(Chem.MolToMolBlock(Chem.MolFromSmiles(ACID)) + "$$$$\n"
+                      "broken\n junk\n junk\n junk\nM  END\n$$$$\n"
+                      + Chem.MolToMolBlock(Chem.MolFromSmiles(NEUTRAL)) + "$$$$\n")
+    monkeypatch.setattr(Protonate, "_validate_generated_smiles", lambda *args: [])
+    workflow = DimorphiteWorkflow(DimorphiteConfig.at_ph(
+        7.4, structure_file=source, run_directory=tmp_path / "run",
+        registry_path=tmp_path / "registry.sqlite",
+    ))
+    result = workflow.run(workflow.prepare_job())
+    assert result.status == JobStatus.FAILED
+    rows = read_table(result.paths["protonation_csv"])
+    assert [(row["input_index"], row["status"]) for row in rows] == [
+        ("1", "failed"), ("2", "failed"), ("3", "ok"),
+    ]
+    assert rows[0]["engine_fallback"] == "true"
+    assert result.paths["protonated_smi"].read_text().splitlines() == [f"{NEUTRAL}\tmol_3_p1"]
 
 
 def test_failed_input_fails_the_job_but_keeps_the_audit_row(tmp_path: Path) -> None:
@@ -267,7 +291,8 @@ def test_repeated_input_names_stay_distinguishable(tmp_path: Path) -> None:
     result = workflow.run(workflow.prepare_job())
 
     rows = read_table(result.paths["protonation_csv"])
-    assert {row["input_id"] for row in rows} == {"dup", "dup__2"}
+    assert {row["input_id"] for row in rows} == {"mol_1", "mol_2"}
+    assert {row["input_name"] for row in rows} == {"dup"}
     assert len({row["variant_id"] for row in rows}) == len(rows)
     assert {row["input_source"] for row in rows} == {f"file:{smiles_file}"}
 
@@ -301,7 +326,7 @@ def test_sdf_input_uses_record_names(tmp_path: Path) -> None:
 
     assert result.status == JobStatus.COMPLETED
     rows = read_table(result.paths["protonation_csv"])
-    assert {row["input_id"] for row in rows} == {"record-0", "record-1"}
+    assert {row["input_name"] for row in rows} == {"record-0", "record-1"}
 
 
 def test_single_ph_configuration_is_recorded_in_outputs(tmp_path: Path) -> None:
@@ -328,7 +353,7 @@ def test_single_ph_configuration_is_recorded_in_outputs(tmp_path: Path) -> None:
     }
 
 
-def test_progress_and_engine_version_are_logged(tmp_path: Path, capsys) -> None:
+def test_progress_and_engine_version_are_logged(tmp_path: Path) -> None:
     config = DimorphiteConfig(
         smiles=ACID,
         run_directory=tmp_path / "run",
@@ -337,9 +362,9 @@ def test_progress_and_engine_version_are_logged(tmp_path: Path, capsys) -> None:
     workflow = DimorphiteWorkflow(config)
     workflow.run(workflow.prepare_job())
 
-    captured = capsys.readouterr().out
+    captured = (tmp_path / "run/worker.log").read_text()
     assert "Dimorphite-DL" in captured
-    assert "Protonating molecules: 1/1 molecules" in captured
+    assert "Protonating molecules: 1 molecules" in captured
     assert "stage ETA=" in captured
 
 
@@ -363,7 +388,7 @@ def test_plugin_declares_pipeline_ports_and_split_contracts() -> None:
 
     contracts = {contract.input_field: contract for contract in DimorphiteTool.split_contracts}
     assert set(contracts) == {"smiles_file", "structure_file"}
-    assert contracts["smiles_file"].merge_outputs == {"protonation_csv": "csv"}
+    assert all(contract.collect and not contract.legacy_scatter for contract in contracts.values())
 
 
 def test_declared_output_ports_match_the_produced_result(tmp_path: Path) -> None:
@@ -404,11 +429,6 @@ def test_show_config_exposes_every_field_and_round_trips(tmp_path: Path, monkeyp
 
     config_path = tmp_path / "dimorphite.yaml"
     config_path.write_text(shown.output, encoding="utf-8")
-    # The example sets every input source; keep the single documented SMILES.
-    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    for field in ("smiles_list", "smiles_file", "structure_file"):
-        payload[field] = None
-    config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     parsed = DimorphiteConfig.from_yaml(config_path)
 
     assert parsed.smiles == "CC(=O)Oc1ccccc1C(=O)O"

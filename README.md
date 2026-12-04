@@ -627,15 +627,16 @@ For each run, artifacts are written under `runs/<date>/<job-id>/`:
 - `results/protonation_states.csv`: one row per predicted state, one row per failed input
 - `results/summary.json`: engine version, settings and run counters
 - `results/result_record.json`: standardized CADDForge `Result`
-- `stdout.log`: workflow log with measured stage progress
+- `worker.log`: workflow events and stage progress
 
 The provenance table carries `input_source`, `input_index`, `input_id`,
 `input_name`, `input_smiles`, `variant_index`, `variant_id`, `protonated_smiles`,
 `protonation_states`, `formal_charge`, `num_variants`, `has_ionizable_site`,
-`engine_fallback`, `status` and `error`. Named inputs keep their names as
-`input_id`; unnamed inputs are identified by a digest of their SMILES, so the
-identifiers survive a library being scattered across shard jobs where positions
-restart. Repeated names within one job get an occurrence suffix.
+`engine_fallback`, `status` and `error`. Record and variant IDs use the
+original input position. The original name remains in `input_name`.
+Malformed records and engine fallbacks remain in the audit and count as
+failures. The SMILES output contains only successful states. Labels such as
+`BOTH` describe an ionizable site across the pH window.
 
 ### Pipeline artifacts
 The plugin exposes:
@@ -645,9 +646,7 @@ The plugin exposes:
 - output `protonation_table` from `protonation_csv`
 - output `summary` from `summary_json`
 
-Both inputs declare a split contract, so `scatter` works with `strategy: auto`.
-Scattered `protonation_csv` outputs are merged into one table; `protonated_smi`
-shards reduce to a path collection with a manifest.
+File inputs support `distribution` and pipeline scatter with explicit `submission`. The collector publishes a single audit table and one SMILES file in original input order.
 
 ```yaml
 stages:
@@ -660,6 +659,7 @@ stages:
       precision: 0.0
     scatter:
       by: smiles_file
+      submission: individual
       chunk_size: 5000
     outputs:
       states: protonation_csv

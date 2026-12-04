@@ -123,7 +123,7 @@ class MoleculeProtonation:
     @property
     def succeeded(self) -> bool:
         """Whether at least one ionization state was produced."""
-        return self.error is None and bool(self.variants)
+        return not self.engine_fallback and self.error is None and bool(self.variants)
 
 
 def engine_version() -> str:
@@ -189,6 +189,12 @@ def enumerate_protonation_states(
 
     stats = protonator.stats
     skipped = int(protonator.smiles_processor.get_stats()["skipped"]) > 0
+    if stats.fallback_used:
+        return MoleculeProtonation(
+            smiles, (), has_ionizable_site=bool(stats.molecules_with_sites),
+            engine_fallback=True, variants_rejected=stats.variants_rejected,
+            error="Dimorphite-DL returned the input after prediction failed",
+        )
     variants, duplicates = _accepted_variants(outputs, settings)
 
     if not variants:

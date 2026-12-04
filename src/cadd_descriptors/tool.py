@@ -13,10 +13,12 @@ from caddforge.core import (
 from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
+from caddforge.core.artifacts import InputCompressionPolicy
+
+from .dimorphite import distribution as dimorphite_distribution
 from .dimorphite.workflow import DimorphiteConfig, DimorphiteWorkflow
 from .phesa.workflow import PhesaConfig, PhesaWorkflow
 from .phesa.distribution import prepare as prepare_phesa_chunks, collect as collect_phesa_chunks, verify as verify_phesa_chunks
-from caddforge.core import SplitContract
 
 
 class AniPsaTool(ToolPlugin):
@@ -104,12 +106,15 @@ class DimorphiteTool(ToolPlugin):
     config_cls = DimorphiteConfig
     workflow_cls = DimorphiteWorkflow
     input_ports = (
-        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False),
+        InputPort("records_manifest", ArtifactKind.FILE, "records_manifest", required=False),
+        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False,
+                  compression=InputCompressionPolicy.NATIVE),
         InputPort(
             "structure_file",
             ArtifactKind.MOLECULE_COLLECTION,
             "structure_file",
             required=False,
+            compression=InputCompressionPolicy.NATIVE,
         ),
     )
     output_ports = (
@@ -132,17 +137,11 @@ class DimorphiteTool(ToolPlugin):
             description="Engine version, settings and run counters.",
         ),
     )
-    split_contracts = (
+    split_contracts = tuple(
         SplitContract(
-            input_field="smiles_file",
-            kind=ArtifactKind.MOLECULE_COLLECTION,
-            strategy="auto",
-            merge_outputs={"protonation_csv": "csv"},
-        ),
-        SplitContract(
-            input_field="structure_file",
-            kind=ArtifactKind.MOLECULE_COLLECTION,
-            strategy="sdf",
-            merge_outputs={"protonation_csv": "csv"},
-        ),
+            input_field=field, prepare=dimorphite_distribution.prepare,
+            collect=dimorphite_distribution.collect, verify=dimorphite_distribution.verify,
+            retains_inputs=True, legacy_scatter=False,
+        )
+        for field in ("smiles_file", "structure_file")
     )
