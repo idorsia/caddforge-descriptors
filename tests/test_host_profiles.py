@@ -97,6 +97,14 @@ def test_host_protonation(client):
         client, "dimorphite", {"smiles_file": table}, {"ignore_failed_inputs": True}
     )
     states = rows(output["protonation_csv"])
+    descriptor = check_descriptor(client, "descriptors/dimorphite")
+    review = check_review(client, descriptor, {"smiles_file": table}, {"ignore_failed_inputs": True})
+    records = review["snapshot"]["inputs"]["smiles_file"][0]["item"]["records"]
+    assert records == ["mol_1", "mol_2", "mol_3"]
+    for state in states:
+        assert state["input_id"] == records[int(state["input_index"]) - 1]
+    literal = check_review(client, descriptor, {"smiles_list": ["CCO", "CCO"]}, {})
+    assert [entry["item"]["records"] for entry in literal["snapshot"]["inputs"]["smiles_list"]] == [["mol_1"], ["mol_2"]]
     assert len([r for r in states if r["input_index"] == "1"]) > 1
     assert states[-2]["status"] == "failed"
     assert states[-1]["input_index"] == "3"

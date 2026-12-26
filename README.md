@@ -765,3 +765,7 @@ ligand atoms can receive zero radii, leaving only the solvent probe contribution
 Interpret this as a legacy descriptor, unsuitable for comparison with a surface
 calculated using explicit ligand van der Waals radii. Relative energies are
 now calculated in double precision before converting Hartree to kJ/mol.
+
+For Dimorphite, join the CSV `input_id` to the exact reviewed record ID
+(including failures). The one-based `input_index` can have gaps for skipped
+SMILES lines. Successful variants use `ok` and failed inputs use `failed`.
