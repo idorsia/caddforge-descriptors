@@ -31,6 +31,13 @@ from cadd_descriptors.inputs import load_smiles_file, iter_smiles_file
 
 logger = logging.getLogger(__name__)
 
+SCORE_COLUMNS = ["candidate_id", "source_type", "source", "source_record_index", "source_record_name",
+                     "total_similarity", "pharmacophore_similarity", "shape_similarity", "volume_contribution",
+                     "aligned_reference_sdf", "aligned_candidate_sdf"]
+PAIR_COLUMNS = [*SCORE_COLUMNS, "source_id", "reference_id", "merged_record_index", "alignment_id", "candidate_file", "reference_file", "candidate_record_index",
+                    "reference_record_index", "coordinate_frame", "outcome", "error", "candidate_sha256", "reference_sha256"]
+
+
 
 @contextmanager
 def _candidate_id_store(on_disk: bool):
@@ -423,6 +430,8 @@ class PhesaWorkflow(Workflow):
             raise RuntimeError("pyocl.convert.stereo_molecule_to_mol is not available.")
         mol_content = str(converter(stereo_mol)).rstrip()
         if title:
+            # SDF titles occupy a single line. Keep the original name in the manifest.
+            title = " ".join(title.splitlines()).replace("$$$$", "____")
             lines = mol_content.splitlines()
             if lines:
                 lines[0] = title
@@ -476,19 +485,7 @@ class PhesaWorkflow(Workflow):
 
     @staticmethod
     def _write_scores_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-        fieldnames = [
-            "candidate_id",
-            "source_type",
-            "source",
-            "source_record_index",
-            "source_record_name",
-            "total_similarity",
-            "pharmacophore_similarity",
-            "shape_similarity",
-            "volume_contribution",
-            "aligned_reference_sdf",
-            "aligned_candidate_sdf",
-        ]
+        fieldnames = SCORE_COLUMNS
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fieldnames)
             writer.writeheader()
@@ -714,7 +711,7 @@ class PhesaWorkflow(Workflow):
                 )
 
             alignment_manifest = results_dir / "alignments.csv"
-            columns = list(dict.fromkeys(key for row in alignment_rows for key in row))
+            columns = PAIR_COLUMNS
             with alignment_manifest.open("w", newline="", encoding="utf-8") as stream:
                 writer = csv.DictWriter(stream, columns)
                 writer.writeheader()

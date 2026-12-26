@@ -933,3 +933,16 @@ def test_portable_phesa_roles(tmp_path):
     with pytest.raises(ValueError, match="invalid count"):
         validate_bindings(ports, {"reference_sdf": [inspect("reference_sdf", sdf, 0, {})],
                                   "candidates": batch})
+
+
+def test_phesa_sdf_titles_preserve_record_boundaries():
+    import io
+
+    converter = SimpleNamespace(convert=SimpleNamespace(stereo_molecule_to_mol=Chem.MolToMolBlock))
+    blocks = [
+        PhesaWorkflow._stereo_sdf_content(converter, Chem.MolFromSmiles(smiles), title=title)
+        for smiles, title in [("CC", "A\r\n$$$$\nB"), ("CCC", "$$$$")]
+    ]
+    records = list(Chem.ForwardSDMolSupplier(io.BytesIO("".join(blocks).encode())))
+    assert [Chem.MolToSmiles(mol) for mol in records] == ["CC", "CCC"]
+    assert [mol.GetProp("_Name") for mol in records] == ["A ____ B", "____"]
