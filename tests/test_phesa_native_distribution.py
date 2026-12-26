@@ -81,3 +81,87 @@ def test_invalid_smiles_retains_successful_merged_positions(tmp_path):
     assert "no atoms" in rows[1]["error"]
     molecules = Chem.SDMolSupplier(str(result.paths["merged_aligned_candidates_sdf"]))
     assert [Chem.MolToSmiles(mol) for mol in molecules] == ["CCN", "CCO", "CCC"]
+
+
+@pytest.mark.skipif(os.environ.get("CADDFORGE_NATIVE_PHESA_TEST") != "1", reason="Explicit Java/OpenChemLib qualification")
+@pytest.mark.parametrize("distributed", [False, True])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_native_enantiomers_retain_fitted_stereo(tmp_path, explicit, distributed):
+    """Check both enantiomers from 3D SDF after native conformer generation."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from cadd_descriptors.phesa.workflow import PhesaConfig, PhesaWorkflow
+
+    def embed(smiles, seed):
+        mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        assert AllChem.EmbedMolecule(mol, randomSeed=seed) == 0
+        return mol if explicit else Chem.RemoveHs(mol)
+
+    reference = tmp_path / "reference.sdf"
+    with Chem.SDWriter(str(reference)) as writer:
+        writer.write(embed("CCO", 24))
+    candidates = tmp_path / "candidates.sdf"
+    expected = []
+    with Chem.SDWriter(str(candidates)) as writer:
+        for tag in ("@", "@@"):
+            mol = embed(f"[NH3+][C{tag}H](C)C(=O)[O-]", 21)
+            writer.write(mol)
+            expected.append(Chem.MolToSmiles(Chem.RemoveHs(mol)))
+    assert len(set(expected)) == 2
+    from cadd_descriptors.tool import PhesaTool
+    from caddforge.core.execution import submit_workflow, load_result_for_job
+
+    cfg = PhesaConfig(reference_sdf=reference, candidate_sdf_files=[candidates],
+                      distribution={"enabled": distributed, "chunk_size": 1},
+                      max_confs=5, write_merged_aligned_candidates_sdf=True,
+                      run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite")
+    workflow = PhesaWorkflow(cfg)
+    result = load_result_for_job(submit_workflow(workflow, cfg, backend_name="local", input_ports=PhesaTool.input_ports))
+    with result.paths["alignment_manifest_csv"].open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert result.status.value == "COMPLETED", rows
+    merged = Chem.SDMolSupplier(str(result.paths["merged_aligned_candidates_sdf"]))
+    assert len(rows) == len(merged) == 2
+    for index, row in enumerate(rows):
+        assert row["merged_record_index"] == str(index + 1)
+        for observed in (merged[index], Chem.SDMolSupplier(row["candidate_file"])[0]):
+            Chem.AssignStereochemistryFrom3D(observed, replaceExistingTags=True)
+            assert Chem.MolToSmiles(observed) == expected[index]
+
+
+@pytest.mark.skipif(os.environ.get("CADDFORGE_NATIVE_PHESA_TEST") != "1", reason="Explicit Java/OpenChemLib qualification")
+@pytest.mark.parametrize("stage", ["descriptor", "alignment"])
+def test_inverted_native_output_is_not_committed(tmp_path, monkeypatch, stage):
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from cadd_descriptors.phesa.workflow import PhesaConfig, PhesaWorkflow
+
+    smiles = "N[C@@H](C)C(=O)O"
+    inverted = Chem.AddHs(Chem.MolFromSmiles(smiles.replace("@@", "@")))
+    assert AllChem.EmbedMolecule(inverted, randomSeed=8) == 0
+    original = PhesaWorkflow._stereo_sdf_content
+    calls = 0
+
+    def substitute(pyocl, molecule, title=None):
+        nonlocal calls
+        calls += 1
+        if calls == (1 if stage == "descriptor" else 2):
+            return Chem.MolToMolBlock(inverted) + "$$$$\n"
+        return original(pyocl, molecule, title)
+
+    monkeypatch.setattr(PhesaWorkflow, "_stereo_sdf_content", staticmethod(substitute))
+    cfg = PhesaConfig(reference_smiles="CCO", candidate_smiles=[smiles, "CCN"],
+                      max_confs=5, write_merged_aligned_candidates_sdf=True,
+                      run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite")
+    workflow = PhesaWorkflow(cfg)
+    result = workflow.run(workflow.prepare_job())
+    assert result.status.value == "FAILED"
+    with result.paths["alignment_manifest_csv"].open() as stream:
+        failed, success = csv.DictReader(stream)
+    assert "stereochemistry" in failed["error"]
+    assert failed["source_id"] == "candidate_smiles:1:1"
+    assert not failed["candidate_file"] and not failed["merged_record_index"]
+    assert success["merged_record_index"] == "1"
+    with result.paths["scores_csv"].open() as stream:
+        assert [row["candidate_id"] for row in csv.DictReader(stream)] == [success["candidate_id"]]
+    assert len(Chem.SDMolSupplier(str(result.paths["merged_aligned_candidates_sdf"]))) == 1

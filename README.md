@@ -714,3 +714,14 @@ The frame is input_reference_sdf after restoring both aligned structures for
 an SDF reference, otherwise native_phesa_alignment. The representative reference
 is unsuitable for overlaying all pairs. Only successes have a one-based
 merged_record_index when merged SDF output is enabled. Retain failed rows.
+
+The candidate search regenerates conformers. For SDF candidates with assigned
+stereochemistry, the unreleased correction passes a 2D molfile with absolute
+stereo to the native generator. The original SDF reference still defines the
+alignment frame. The worker checks the candidate graph and assigned stereo
+against native descriptor coordinates before scoring and against the final
+aligned block before publication. Relative and mixed stereo groups are
+unsupported. Failed checks produce a failed candidate without a score or
+merged record. Recompute affected chiral SDF candidates from earlier builds.
+Changing displayed coordinates alone cannot repair a score for the wrong
+stereoisomer.

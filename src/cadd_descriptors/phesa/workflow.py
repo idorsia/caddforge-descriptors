@@ -16,6 +16,8 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 from rdkit import Chem
 
+from .stereo import absolute_molblock, assigned_stereo, verify_stereo
+
 from caddforge.config import BaseConfig
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
@@ -410,9 +412,14 @@ class PhesaWorkflow(Workflow):
 
     def _load_candidate(self, pyocl, record: dict[str, Any]):
         if record["smiles"] is not None:
-            return pyocl.convert.smiles_to_stereo_molecule(record["smiles"])
+            source = assigned_stereo(Chem.MolFromSmiles(record["smiles"]))
+            return pyocl.convert.smiles_to_stereo_molecule(record["smiles"]), source
         if record["sdf_file"] is not None:
-            return pyocl.convert.mol_file_to_stereo_molecule(str(record["sdf_file"]))
+            path = str(record["sdf_file"])
+            source = assigned_stereo(Chem.MolFromMolFile(path))
+            if source is not None:
+                return pyocl.convert.mol_to_stereo_molecule(absolute_molblock(source)), source
+            return pyocl.convert.mol_file_to_stereo_molecule(path), None
         raise ValueError(f"No molecule source for candidate {record['candidate_id']}.")
 
     def _candidate_handler(self, DescriptorHandlerShape):
@@ -631,10 +638,12 @@ class PhesaWorkflow(Workflow):
                 identity = {"reference_id": f"{reference_port}:1:1", "source_id": record.get("source_id")}
                 try:
                     progress.update(index - 1, summary=f"Generating conformers for {candidate_id}", candidate_id=candidate_id, operation="conformer_generation")
-                    candidate_mol = self._load_candidate(pyocl, record)
+                    candidate_mol, constraint = self._load_candidate(pyocl, record)
                     self._require_atoms(candidate_mol)
                     candidate_handler = self._candidate_handler(DescriptorHandlerShape)
                     candidate_shape = candidate_handler.create_descriptor(candidate_mol)
+                    if constraint is not None:
+                        verify_stereo(constraint, self._stereo_sdf_content(pyocl, candidate_shape.get_molecule()))
                     progress.update(index - 1, summary=f"Aligning {candidate_id}", operation="alignment")
                     similarity = float(candidate_handler.get_similarity(ref_shape, candidate_shape))
                     alignment = list(candidate_handler.get_previous_alignment())
@@ -644,19 +653,19 @@ class PhesaWorkflow(Workflow):
                     if reference_mode == "sdf":
                         self._restore_reference_sdf_frame(alignment, reference_back_transform)
 
+                    candidate_title = record.get("source_record_name") or candidate_id
+                    candidate_sdf_content = self._stereo_sdf_content(pyocl, alignment[1], title=candidate_title)
+                    if constraint is not None:
+                        verify_stereo(constraint, candidate_sdf_content)
+
                     paired_reference = aligned_dir / "references" / f"{candidate_id}.sdf"
                     self._write_stereo_sdf(pyocl, alignment[0], paired_reference)
                     candidate_sdf = aligned_candidates_dir / f"{candidate_id}.sdf"
                     if not first_reference_written:
                         self._write_stereo_sdf(pyocl, alignment[0], aligned_reference_sdf)
                         first_reference_written = True
-                    candidate_title = record.get("source_record_name") or candidate_id
-                    candidate_sdf_content = self._write_stereo_sdf(
-                        pyocl,
-                        alignment[1],
-                        candidate_sdf,
-                        title=candidate_title,
-                    )
+                    candidate_sdf.parent.mkdir(parents=True, exist_ok=True)
+                    candidate_sdf.write_text(candidate_sdf_content, encoding="utf-8")
 
                     total_similarity = self._component_at(components, 0)
                     row = {
