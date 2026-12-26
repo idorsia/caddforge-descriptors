@@ -757,3 +757,11 @@ paths and temporary directories under producer control.
 
 The installed Host tests use the frozen client. Set
 `CADDFORGE_NATIVE_ANI_TEST=1` with cached weights for real CPU calculations.
+
+For density-based clustering, label -1 denotes noise. Those rows have no
+representative and are excluded from the cluster count. For reproducibility,
+ANI PSA retains the legacy RDKit FreeSASA atom classification. Unclassified
+ligand atoms can receive zero radii, leaving only the solvent probe contribution.
+Interpret this as a legacy descriptor, unsuitable for comparison with a surface
+calculated using explicit ligand van der Waals radii. Relative energies are
+now calculated in double precision before converting Hartree to kJ/mol.

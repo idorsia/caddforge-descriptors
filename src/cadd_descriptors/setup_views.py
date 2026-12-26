@@ -60,7 +60,7 @@ TOOLS = (
     descriptor(
         AniPsaTool,
         "ANI polar surface area",
-        "Estimate Boltzmann-weighted polar surface area using regenerated conformers and ANI2x weights.",
+        "Estimate legacy ANI2x-weighted polar surface area. Unclassified ligand atoms can have zero radius in this method.",
         (*ANI, "temperature"),
         "results_csv",
         "Surface areas",

@@ -121,6 +121,10 @@ class ClusterMoleculesConfig(BaseConfig):  # type: ignore[misc]
 
     @model_validator(mode="after")
     def _validate_agglomerative(self) -> "ClusterMoleculesConfig":
+        if self.id_column in {"cluster_id", "source_record", "is_centroid", "smiles", self.smiles_column}:
+            raise ValueError("ID column conflicts with input or clustering output")
+        if self.input_path.suffix.lower() in {".sdf", ".smi", ".smiles"} and self.smiles_column == "id":
+            raise ValueError("Use a distinct SMILES column for molecular inputs")
         if self.algorithm == "agglomerative":
             if self.agglomerative_n_clusters is None and self.agglomerative_distance_threshold is None:
                 raise ValueError("agglomerative requires n_clusters or distance_threshold.")
@@ -248,8 +252,6 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
             }
         )
         if cfg.id_column and cfg.id_column in df.columns:
-            if cfg.id_column in {"cluster_id", "source_record", "is_centroid", "smiles"}:
-                raise ValueError("ID column conflicts with clustering output")
             assignments[cfg.id_column] = df[cfg.id_column].to_numpy()
 
         assignments_path = results_dir / cfg.assignments_filename
@@ -268,12 +270,15 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
                 }
             )
         centroids_path = results_dir / cfg.centroids_filename
-        pd.DataFrame(centroid_rows).to_csv(centroids_path, index=False)
+        pd.DataFrame(centroid_rows, columns=[
+            "cluster_id", "size", "centroid_smiles", "centroid_id", "centroid_source_record",
+        ]).to_csv(centroids_path, index=False)
 
         summary = {
             "algorithm": cfg.algorithm,
             "num_molecules": len(smiles_list),
             "num_clusters": int(len(members_by_cluster)),
+            "noise_count": int(np.count_nonzero(labels < 0)),
             "cluster_sizes": {int(cid): int(len(members)) for cid, members in members_by_cluster.items()},
         }
         if kmedoids_plan is not None:
@@ -284,6 +289,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         metrics = {
             "num_molecules": len(smiles_list),
             "num_clusters": summary["num_clusters"],
+            "noise_count": summary["noise_count"],
         }
         if kmedoids_plan is not None:
             metrics["kmedoids_mode"] = kmedoids_plan.mode
@@ -761,6 +767,8 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         unique_labels, start_idx = np.unique(sorted_labels, return_index=True)
         members_by_cluster: dict[int, np.ndarray] = {}
         for pos, cid in enumerate(unique_labels):
+            if cid < 0:  # Unassigned density-clustering noise has no representative.
+                continue
             start = int(start_idx[pos])
             stop = int(start_idx[pos + 1]) if pos + 1 < len(start_idx) else len(order)
             members_by_cluster[int(cid)] = order[start:stop]
@@ -800,6 +808,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
 
     def _load_sdf_file(self, path: Path) -> pd.DataFrame:
         records: list[dict[str, Any]] = []
+        positions: list[int] = []
         supplier = Chem.SDMolSupplier(str(path), removeHs=False)
         for index, molecule in enumerate(supplier):
             if molecule is None:
@@ -807,7 +816,6 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
             record: dict[str, Any] = {
                 self.config.smiles_column: Chem.MolToSmiles(molecule),
                 "id": index,
-                "_source_index": index,
             }
             if self.config.id_column:
                 if molecule.HasProp(self.config.id_column):
@@ -817,7 +825,8 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
                 else:
                     record[self.config.id_column] = str(index)
             records.append(record)
-        return pd.DataFrame(records).set_index("_source_index") if records else pd.DataFrame()
+            positions.append(index)
+        return pd.DataFrame(records, index=positions)
 
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:

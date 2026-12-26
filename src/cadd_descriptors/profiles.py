@@ -27,7 +27,13 @@ MANY = Cardinality(1, None)
 ROWS = Cardinality(0, None)
 SOURCE = Column("source_record", "one-based source record")
 TABLES = {
-    "results_csv": (SOURCE, Column("boltzmann_avg_psa", "Boltzmann weighted PSA")),
+    "results_csv": (
+        SOURCE,
+        Column(
+            "boltzmann_avg_psa",
+            "Legacy Boltzmann PSA (unclassified atoms may have zero radius)",
+        ),
+    ),
     "ranked_conformers_csv": (
         SOURCE,
         Column("rank", "rank within seed", ranking="ascending"),
@@ -36,11 +42,11 @@ TABLES = {
     ),
     "assignments_csv": (
         SOURCE,
-        Column("cluster_id", "cluster membership"),
+        Column("cluster_id", "cluster membership (-1 indicates noise)"),
         Column("is_centroid", "representative"),
     ),
     "centroids_csv": (
-        Column("cluster_id", "cluster membership"),
+        Column("cluster_id", "cluster membership (-1 indicates noise)"),
         Column("centroid_source_record", "one-based source record"),
     ),
     "protonation_csv": (
@@ -176,7 +182,9 @@ def configure(tool: type, packages: tuple[str, ...]) -> None:
                 )
             )
     tool.host_input_ports = tuple(ports)
-    tool.output_ports = tuple(map(describe, tool.output_ports))
+    tool.host_output_ports = tuple(
+        describe(p) for p in tool.output_ports if p.name not in {"log", "planning_json"}
+    )
     excluded = {
         *BaseConfig.model_fields,
         *(port.config_field for port in tool.input_ports),

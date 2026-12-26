@@ -292,7 +292,11 @@ class AniPsaWorkflow(Workflow):
                 avg_psa = sum(entry["boltzmann_avg_psa"] for entry in molecule_results) / len(molecule_results)
                 metrics["mean_boltzmann_avg_psa"] = float(avg_psa)
 
-            results_payload = {"molecules": molecule_results, "failures": failures}
+            results_payload = {
+                "molecules": molecule_results, "failures": failures,
+                "surface_method": "Legacy rdFreeSASA.classifyAtoms radii (unclassified ligand atoms can have zero radius)",
+                "temperature_kelvin": self.config.temperature,
+            }
             payload = json.dumps(results_payload, indent=2)
             results_json_path.write_text(payload, encoding="utf-8")
             (results_dir / "results.json").write_text(payload, encoding="utf-8")

@@ -74,6 +74,8 @@ class ClusterMoleculesTool(ToolPlugin):
         OutputPort("assignments_csv", ArtifactKind.TABULAR_SCORES, "assignments_csv"),
         OutputPort("centroids_csv", ArtifactKind.TABULAR_SCORES, "centroids_csv"),
         OutputPort("summary_json", ArtifactKind.FILE, "summary_json"),
+        OutputPort("log", ArtifactKind.FILE, "log"),
+        OutputPort("planning_json", ArtifactKind.FILE, "planning_json", required=False),
     )
 
 

@@ -83,3 +83,15 @@ def test_ani_psa_batch_smiles_file_with_names(tmp_path: Path) -> None:
 def test_ani_psa_config_requires_single_input_source() -> None:
     with pytest.raises(ValueError):
         AniPsaConfig(smiles="CCO", smiles_list=["CCN"])
+
+
+def test_weights_from_reported_energies() -> None:
+    import math
+    import numpy as np
+    from cadd_descriptors.ani_psa.pipeline import boltzmann_weights_from_energies
+
+    energies = np.array([-271.123, -271.122], dtype=np.float32)
+    weights = boltzmann_weights_from_energies(energies, 298.15)
+    delta = float(energies[1]) - float(energies[0])
+    ratio = math.exp(-delta * 2625.499638 / (0.008314462618 * 298.15))
+    np.testing.assert_allclose(weights, [1 / (1 + ratio), ratio / (1 + ratio)], rtol=1e-12)
