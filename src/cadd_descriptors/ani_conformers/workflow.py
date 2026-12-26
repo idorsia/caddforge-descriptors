@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import csv
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,9 @@ from rdkit import Chem
 import torch
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
+from caddforge.core.reporting import reported_workflow, report_stage
+from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
@@ -167,8 +171,7 @@ class AniConformersWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def _input_records(self) -> list[dict[str, Any]]:
         if self._resolved_inputs is None:
@@ -177,7 +180,7 @@ class AniConformersWorkflow(Workflow):
 
     def prepare_job(self) -> Job:
         job_id = uuid4().hex
-        run_dir = self._default_run_directory(job_id)
+        run_dir = self._default_run_directory(job_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
 
         job = Job(
@@ -203,21 +206,11 @@ class AniConformersWorkflow(Workflow):
             encoding="utf-8",
         )
 
-    def _configure_logging(self, run_dir: Path) -> None:
-        log_path = run_dir / "stdout.log"
-        handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
-
-        tool_logger = logging.getLogger("cadd_descriptors.ani_conformers")
-        tool_logger.setLevel(logging.INFO)
-        tool_logger.handlers.clear()
-        tool_logger.addHandler(handler)
-        tool_logger.propagate = False
 
     def _write_ranked_conformers(
         self,
         writer: Chem.SDWriter,
+        source_record: int,
         mol: Chem.Mol,
         smiles: str,
         name: str | None,
@@ -230,6 +223,8 @@ class AniConformersWorkflow(Workflow):
             zip(top_conf_ids, ani_energies, rdkit_energies), start=1
         ):
             conf_mol = extract_conformer_mol(mol, cid)
+            conf_mol.SetIntProp("source_record", source_record)
+            conf_mol.SetIntProp("sdf_record", writer.NumMols() + 1)
             conf_mol.SetProp("source_smiles", smiles)
             if name:
                 conf_mol.SetProp("source_name", name)
@@ -240,10 +235,11 @@ class AniConformersWorkflow(Workflow):
             conf_mol.SetProp("rdkit_energy_kcal_mol", f"{rdkit_energy:.6f}")
             writer.write(conf_mol)
 
-    def run(self, job: Job) -> Result:
+    @reported_workflow("cadd_descriptors.ani_conformers")
+    def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         run_dir = job.run_directory or self._default_run_directory(job.id)
         run_dir.mkdir(parents=True, exist_ok=True)
-        self._configure_logging(run_dir)
+        report_stage("Conformer generation and ANI scoring")
         started_at = datetime.now().astimezone()
         job.started_at = started_at
         update_status(
@@ -255,7 +251,7 @@ class AniConformersWorkflow(Workflow):
 
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
-        results_json_path = results_dir / "results.json"
+        results_json_path = results_dir / "ani_summary.json"
         output_sdf_path = results_dir / self.config.output_sdf_name
 
         inputs = self._input_records()
@@ -278,6 +274,7 @@ class AniConformersWorkflow(Workflow):
             writer = Chem.SDWriter(str(output_sdf_path))
             try:
                 for idx, record in enumerate(inputs, start=1):
+                    idx = int(record.get("source_record") or idx)
                     smiles = record.get("smiles") or ""
                     name = record.get("name")
                     mol_input = record.get("mol")
@@ -297,7 +294,7 @@ class AniConformersWorkflow(Workflow):
                         hartree_to_kcal = 627.509474
                         top_ani_kcal = [float(val) * hartree_to_kcal for val in top_ani]
                         self._write_ranked_conformers(
-                            writer,
+                            writer, idx,
                             pipeline_result["mol"],
                             smiles,
                             name,
@@ -309,6 +306,8 @@ class AniConformersWorkflow(Workflow):
                         molecule_results.append(
                             {
                                 "index": idx,
+                                "source_record": idx,
+                                "first_sdf_record": writer.NumMols() - len(top_conf_ids) + 1,
                                 "smiles": smiles,
                                 "name": name,
                                 "num_conformers_written": len(top_conf_ids),
@@ -322,7 +321,7 @@ class AniConformersWorkflow(Workflow):
                         )
                     except Exception as exc:  # pragma: no cover - per-molecule guard
                         logger.exception("Conformer workflow failed for %s: %s", smiles, exc)
-                        failures.append({"smiles": smiles, "error": str(exc)})
+                        failures.append({"source_record": str(idx), "smiles": smiles, "error": str(exc)})
             finally:
                 writer.close()
 
@@ -338,9 +337,20 @@ class AniConformersWorkflow(Workflow):
                 metrics["mean_conformers_written"] = float(avg_written)
 
             results_payload = {"molecules": molecule_results, "failures": failures}
-            results_json_path.write_text(json.dumps(results_payload, indent=2), encoding="utf-8")
+            payload = json.dumps(results_payload, indent=2)
+            results_json_path.write_text(payload, encoding="utf-8")
+            (results_dir / "results.json").write_text(payload, encoding="utf-8")
 
-            paths = {"results_json": results_json_path, "ranked_conformers_sdf": output_sdf_path}
+            table = results_dir / "ranked_conformers.csv"
+            with table.open("w", encoding="utf-8", newline="") as stream:
+                rows = csv.writer(stream)
+                rows.writerow(("source_record", "name", "smiles", "rank", "sdf_record", "ani_energy_hartree"))
+                for entry in molecule_results:
+                    for rank, energy in enumerate(entry["top_ani_energies_hartree"], 1):
+                        rows.writerow((entry["source_record"], entry["name"], entry["smiles"], rank,
+                                       entry["first_sdf_record"] + rank - 1, energy))
+            paths = {"results_json": results_json_path, "ranked_conformers_sdf": output_sdf_path,
+                     "ranked_conformers_csv": table}
             result_obj = Result(
                 job_id=job.id,
                 tool_name=self.tool_name,

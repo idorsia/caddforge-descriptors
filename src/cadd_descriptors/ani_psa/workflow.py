@@ -14,6 +14,9 @@ import torch
 from pydantic import Field, model_validator
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
+from caddforge.core.reporting import reported_workflow, report_stage
+from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
@@ -146,8 +149,7 @@ class AniPsaWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def _input_records(self) -> list[dict[str, str | None]]:
         """Resolve and cache SMILES inputs to avoid double file reads."""
@@ -158,7 +160,7 @@ class AniPsaWorkflow(Workflow):
     def prepare_job(self) -> Job:
         """Build a job object with metadata and persisted config."""
         job_id = uuid4().hex
-        run_dir = self._default_run_directory(job_id)
+        run_dir = self._default_run_directory(job_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
 
         job = Job(
@@ -184,17 +186,6 @@ class AniPsaWorkflow(Workflow):
             encoding="utf-8",
         )
 
-    def _configure_logging(self, run_dir: Path) -> None:
-        log_path = run_dir / "stdout.log"
-        handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
-        formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-        handler.setFormatter(formatter)
-
-        tool_logger = logging.getLogger("cadd_descriptors.ani_psa")
-        tool_logger.setLevel(logging.INFO)
-        tool_logger.handlers.clear()
-        tool_logger.addHandler(handler)
-        tool_logger.propagate = False
 
     def _result_summary(self, result: dict[str, Any]) -> dict[str, Any]:
         """Convert raw pipeline output into JSON-serializable summary."""
@@ -210,6 +201,7 @@ class AniPsaWorkflow(Workflow):
     def _write_results_csv(self, path: Path, entries: list[dict[str, Any]]) -> None:
         """Persist per-molecule summaries to CSV for downstream use."""
         fieldnames = [
+            "source_record",
             "smiles",
             "name",
             "boltzmann_avg_psa",
@@ -225,6 +217,7 @@ class AniPsaWorkflow(Workflow):
             for entry in entries:
                 writer.writerow(
                     {
+                        "source_record": entry["source_record"],
                         "smiles": entry["smiles"],
                         "name": entry.get("name") or "",
                         "boltzmann_avg_psa": entry["boltzmann_avg_psa"],
@@ -238,11 +231,12 @@ class AniPsaWorkflow(Workflow):
                     }
                 )
 
-    def run(self, job: Job) -> Result:
+    @reported_workflow("cadd_descriptors.ani_psa")
+    def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         """Execute the descriptor workflow synchronously."""
         run_dir = job.run_directory or self._default_run_directory(job.id)
         run_dir.mkdir(parents=True, exist_ok=True)
-        self._configure_logging(run_dir)
+        report_stage("Conformer generation and ANI scoring")
         started_at = datetime.now().astimezone()
         job.started_at = started_at
         update_status(
@@ -254,7 +248,7 @@ class AniPsaWorkflow(Workflow):
 
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
-        results_json_path = results_dir / "results.json"
+        results_json_path = results_dir / "ani_summary.json"
         results_csv_path = results_dir / "results.csv"
         smiles_inputs = self._input_records()
         job.metadata.update(
@@ -273,7 +267,8 @@ class AniPsaWorkflow(Workflow):
             settings = self.config.to_conformer_settings()
             device = torch.device(self.config.device) if self.config.device else None
 
-            for record in smiles_inputs:
+            for idx, record in enumerate(smiles_inputs, 1):
+                idx = int(record.get("source_record") or idx)
                 smiles = record["smiles"]
                 try:
                     pipeline_result = pipeline_boltzmann_3d_psa(
@@ -283,10 +278,10 @@ class AniPsaWorkflow(Workflow):
                         model_name=self.config.model_name,
                     )
                     summary = self._result_summary(pipeline_result)
-                    molecule_results.append({"smiles": smiles, "name": record.get("name"), **summary})
+                    molecule_results.append({"source_record": idx, "smiles": smiles, "name": record.get("name"), **summary})
                 except Exception as exc:  # pragma: no cover - per-molecule guard
                     logger.exception("Descriptor workflow failed for %s: %s", smiles, exc)
-                    failures.append({"smiles": smiles, "error": str(exc)})
+                    failures.append({"source_record": str(idx), "smiles": smiles, "error": str(exc)})
 
             status = JobStatus.COMPLETED if not failures else JobStatus.FAILED
             metrics: dict[str, float | int | str] = {
@@ -298,7 +293,9 @@ class AniPsaWorkflow(Workflow):
                 metrics["mean_boltzmann_avg_psa"] = float(avg_psa)
 
             results_payload = {"molecules": molecule_results, "failures": failures}
-            results_json_path.write_text(json.dumps(results_payload, indent=2), encoding="utf-8")
+            payload = json.dumps(results_payload, indent=2)
+            results_json_path.write_text(payload, encoding="utf-8")
+            (results_dir / "results.json").write_text(payload, encoding="utf-8")
             if molecule_results:
                 self._write_results_csv(results_csv_path, molecule_results)
 

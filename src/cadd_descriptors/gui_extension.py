@@ -1,4 +1,5 @@
-"""Declarative PheSA workbench integration; no native engine imports."""
+"""Declarative descriptor workbench integration; no native engine imports."""
+from .setup_views import TOOLS
 from typing import Any
 from caddforge.core import Job, Result
 from caddforge.gui import GuiFieldGroup, GuiInputChoiceSpec, GuiResultColumn, GuiResultView, GuiToolSpec
@@ -44,4 +45,4 @@ class DescriptorsGuiExtension:
                 GuiFieldGroup("Inline SMILES", ("candidate_smiles",), step="inputs"),
                 GuiFieldGroup("SDF files", ("candidate_sdf_files",), step="inputs"))),
         ), results=(GuiResultView("metrics"), GuiResultView("alignments", path_key="alignment_manifest_csv")),
-        analysis_adapter=analysis, terminal_diagnostics=True),)
+        analysis_adapter=analysis, terminal_diagnostics=True), *TOOLS)

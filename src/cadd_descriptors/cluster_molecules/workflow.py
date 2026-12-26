@@ -19,6 +19,9 @@ from rdkit import Chem, DataStructs
 from rdkit.Chem import rdFingerprintGenerator
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
+from caddforge.core.reporting import reported_workflow, report_stage
+from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
@@ -154,7 +157,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
 
     def prepare_job(self) -> Job:
         job_id = uuid4().hex
-        run_dir = self._default_run_directory(job_id)
+        run_dir = self._default_run_directory(job_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
         job = Job(
             id=job_id,
@@ -167,14 +170,16 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         record_job(job, registry_path=self.config.registry_path)
         return job
 
-    def run(self, job: Job) -> Result:
+    @reported_workflow("cadd_descriptors.cluster_molecules")
+    def run(self, job: Job, context: RuntimeContext | None = None) -> Result:
         run_dir = job.run_directory or self._default_run_directory(job.id)
         run_dir.mkdir(parents=True, exist_ok=True)
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
 
         log_path = run_dir / "stdout.log"
-        run_logger, handler = self._setup_logger(log_path, job.id)
+        run_logger = logging.getLogger(__name__)
+        report_stage("Molecular clustering")
         started_at = datetime.now().astimezone()
         update_status(job.id, JobStatus.RUNNING, started_at=started_at, registry_path=self.config.registry_path)
 
@@ -206,8 +211,6 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         )
         result_obj.save(results_dir / "result_record.json")
         update_status(job.id, status, registry_path=self.config.registry_path)
-        if handler:
-            run_logger.removeHandler(handler)
         return result_obj
 
     # --- Core logic ---
@@ -238,12 +241,15 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         assignments = pd.DataFrame(
             {
                 "id": ids,
+                "source_record": [int(i) + 1 for i in df.index],
                 "smiles": smiles_list,
                 "cluster_id": labels,
                 "is_centroid": [i in centroid_members for i in range(len(labels))],
             }
         )
         if cfg.id_column and cfg.id_column in df.columns:
+            if cfg.id_column in {"cluster_id", "source_record", "is_centroid", "smiles"}:
+                raise ValueError("ID column conflicts with clustering output")
             assignments[cfg.id_column] = df[cfg.id_column].to_numpy()
 
         assignments_path = results_dir / cfg.assignments_filename
@@ -257,7 +263,8 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
                     "cluster_id": int(cid),
                     "size": int(len(members)),
                     "centroid_smiles": smiles_list[centroid_idx] if centroid_idx >= 0 else "",
-                    "centroid_id": ids[centroid_idx] if centroid_idx >= 0 else None,
+                    "centroid_id": assignments["id"].iloc[centroid_idx] if centroid_idx >= 0 else None,
+                    "centroid_source_record": int(df.index[centroid_idx]) + 1 if centroid_idx >= 0 else None,
                 }
             )
         centroids_path = results_dir / cfg.centroids_filename
@@ -292,7 +299,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
             df = self._load_smiles_file(path)
         elif path.suffix.lower() in {".csv", ".tsv"}:
             sep = "," if path.suffix.lower() == ".csv" else "\t"
-            df = pd.read_csv(path, sep=sep)
+            df = pd.read_csv(path, sep=sep, dtype=str, keep_default_na=False, skip_blank_lines=False)
         else:
             raise ValueError("Unsupported input format; use .smi, .smiles, .sdf, .csv, or .tsv")
 
@@ -307,14 +314,14 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
 
         for idx, smi in enumerate(df[cfg.smiles_column].astype(str).tolist()):
             mol = Chem.MolFromSmiles(smi)
-            if not mol:
+            if not mol or mol.GetNumAtoms() == 0:
                 continue
             fp = fp_gen.GetFingerprint(mol)
             smiles_list.append(smi)
             ids.append(idx)
             fps.append(fp)
         run_logger.info("Loaded %s valid molecules from %s", len(fps), path)
-        return df, ids, smiles_list, fps
+        return df.iloc[ids], ids, smiles_list, fps
 
     def _compute_distance_matrix(
         self,
@@ -789,7 +796,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
                 smi = parts[0]
                 smiles.append(smi)
                 ids.append(idx)
-        return pd.DataFrame({self.config.smiles_column: smiles, "id": ids})
+        return pd.DataFrame({self.config.smiles_column: smiles, "id": ids}, index=ids)
 
     def _load_sdf_file(self, path: Path) -> pd.DataFrame:
         records: list[dict[str, Any]] = []
@@ -800,6 +807,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
             record: dict[str, Any] = {
                 self.config.smiles_column: Chem.MolToSmiles(molecule),
                 "id": index,
+                "_source_index": index,
             }
             if self.config.id_column:
                 if molecule.HasProp(self.config.id_column):
@@ -809,35 +817,14 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
                 else:
                     record[self.config.id_column] = str(index)
             records.append(record)
-        return pd.DataFrame(records)
+        return pd.DataFrame(records).set_index("_source_index") if records else pd.DataFrame()
 
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory(Path("runs"), job_id)
 
     def _write_config(self, path: Path) -> None:
         data = self.config.model_dump()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
-
-    def _setup_logger(self, log_path: Path, job_id: str) -> tuple[logging.Logger, logging.Handler | None]:
-        logger_name = f"{__name__}.{job_id}"
-        run_logger = logging.getLogger(logger_name)
-        run_logger.setLevel(logging.INFO)
-        run_logger.propagate = False
-
-        for handler in list(run_logger.handlers):
-            run_logger.removeHandler(handler)
-
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        handler: logging.Handler | None = None
-        try:
-            handler = logging.FileHandler(log_path, encoding="utf-8")
-            formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-            handler.setFormatter(formatter)
-            run_logger.addHandler(handler)
-        except OSError:
-            handler = None
-        return run_logger, handler

@@ -311,7 +311,7 @@ class DimorphiteWorkflow(Workflow):
     def prepare_job(self) -> Job:
         """Allocate the run directory, persist metadata/config, and register the job."""
         job_id = uuid4().hex
-        run_dir = self._default_run_directory(job_id)
+        run_dir = self._default_run_directory(job_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
         job = Job(
             id=job_id,

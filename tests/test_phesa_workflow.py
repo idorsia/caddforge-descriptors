@@ -802,7 +802,7 @@ def test_scoring_failure_counts_as_attempt(tmp_path, monkeypatch):
 def test_template_and_gui_metadata():
     from cadd_descriptors.gui_extension import DescriptorsGuiExtension
     assert PhesaConfig.model_validate(PhesaConfig.example_dict())
-    spec, = DescriptorsGuiExtension.tools
+    spec = next(item for item in DescriptorsGuiExtension.tools if item.tool_id == "descriptors/phesa")
     assert spec.tool_id == 'descriptors/phesa'
     assert len(spec.input_choices) == 2 and spec.terminal_diagnostics
 
