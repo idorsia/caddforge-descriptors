@@ -1,7 +1,7 @@
 # CADDForge Descriptors Plugin
 
 Install this plugin with `python -m pip install caddforge-descriptors`. It depends directly
-on `caddforge-core>=0.25.0`; Python imports and CLI commands still use `caddforge`.
+on `caddforge-core>=0.27.0`; Python imports and CLI commands still use `caddforge`.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -220,7 +220,7 @@ The plugin exposes:
 
 ### PheSA workbench and progress
 
-Install `caddforge-descriptors[gui]==0.14.0` with core 0.25.0 and GUI 0.8.0;
+Install `caddforge-descriptors[gui]==0.15.0` with core 0.27.0 and GUI 0.12.0;
 update allocated worker environments as well. The
 workbench exposes reference SMILES/SDF/encoded descriptors and candidate inline
 SMILES, SMILES files or SDF files through the standard setup and compute controls.
@@ -266,7 +266,7 @@ the canonical result record. Existing score CSV, aligned candidate and merged SD
 artifacts remain available.
 
 
-### Distributed PhESa execution (release candidate)
+### Distributed PhESa execution
 
 Enable automatic candidate partitioning through the ordinary CLI, Python
 `submit_workflow` API, or shared workbench Compute settings:
@@ -699,7 +699,7 @@ and schedule collection directly on Slurm. The CLI returns after all arrays and
 the collector are acknowledged; no local completion monitor is needed. Retain the
 shared run directory and its owned tasks for pooled alignment references.
 
-### Portable PheSA (unreleased)
+### Portable PheSA
 
 With a Host API capable Core, select exactly one reference (inline SMILES,
 one SDF record or an encoded descriptor) and one ordered candidate source
@@ -716,7 +716,7 @@ is unsuitable for overlaying all pairs. Only successes have a one-based
 merged_record_index when merged SDF output is enabled. Retain failed rows.
 
 The candidate search regenerates conformers. For SDF candidates with assigned
-stereochemistry, the unreleased correction passes a 2D molfile with absolute
+stereochemistry, the correction passes a 2D molfile with absolute
 stereo to the native generator. The original SDF reference still defines the
 alignment frame. The worker checks the candidate graph and assigned stereo
 against native descriptor coordinates before scoring and against the final
@@ -726,7 +726,7 @@ merged record. Recompute affected chiral SDF candidates from earlier builds.
 Changing displayed coordinates alone cannot repair a score for the wrong
 stereoisomer.
 
-## Unreleased local Workbench and Host v1 profiles
+## Local Workbench and Host v1 profiles
 
 The installed environment can expose ANI PSA, ANI conformers, clustering and
 Dimorphite alongside PheSA. Select a molecule source in Inputs, review the

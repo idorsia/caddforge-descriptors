@@ -83,10 +83,7 @@ jobs:
           OMP_NUM_THREADS: '1'
           OPENBLAS_NUM_THREADS: '1'
         run: |-
-          if ! python -c 'import caddforge.host.conformance'; then
-            python -m pip --isolated install --force-reinstall --no-deps 'git+https://github.com/idorsia/caddforge-core.git@7d83e39f7ee20b910e22425617be4b4b2b2ac85b'
-          fi
-          python -m pip install 'git+https://github.com/idorsia/caddforge-gui.git@9faff2876f687421ca87c675e9cc40c410ca4257'
+          python -m pip install 'caddforge-gui>=0.12.0'
           python -c 'import caddforge.host.conformance, caddforge_gui.workbench'
           python -m pip check
           python scripts/run_ci_tests.py
