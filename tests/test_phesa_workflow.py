@@ -81,7 +81,7 @@ def test_distributed_phesa_matches_serial(tmp_path, monkeypatch, mode, chunking,
         path.write_text("encoded")
         monkeypatch.setattr(FakeShapeHandler, "decode", lambda self, value: "encoded_shape", raising=False)
         reference = {"reference_phesa_file": path}
-    cfg = PhesaConfig(**reference, **inputs,
+    cfg = PhesaConfig(**reference, **inputs, write_merged_aligned_candidates_sdf=True,
         registry_path=tmp_path / "registry.sqlite", run_directory=tmp_path / "serial")
     serial_job = submit_workflow(PhesaWorkflow(cfg), cfg, backend_name="local", input_ports=PhesaTool.input_ports)
     serial = load_result_for_job(serial_job)
@@ -99,7 +99,14 @@ def test_distributed_phesa_matches_serial(tmp_path, monkeypatch, mode, chunking,
     assert [r["candidate_id"] for r in pooled] == [r["candidate_id"] for r in original]
     assert [r["source_record_index"] for r in pooled] == [r["source_record_index"] for r in original]
     with result.paths["alignment_manifest_csv"].open() as stream:
-        for row in csv.DictReader(stream):
+        pairs = list(csv.DictReader(stream))
+        with serial.paths["alignment_manifest_csv"].open() as original_stream:
+            original_pairs = list(csv.DictReader(original_stream))
+        assert [r["source_id"] for r in pairs] == [r["source_id"] for r in original_pairs]
+        assert len({r["source_id"] for r in pairs}) == len(original)
+        for index, row in enumerate(pairs, 1):
+            assert row["merged_record_index"] == str(index)
+            assert row["coordinate_frame"] == ("input_reference_sdf" if reference_mode == "sdf" else "native_phesa_alignment")
             assert Path(row["candidate_file"]).is_file()
             assert Path(row["reference_file"]).is_file()
             assert "tasks" in Path(row["candidate_file"]).parts
@@ -781,13 +788,15 @@ def test_scoring_failure_counts_as_attempt(tmp_path, monkeypatch):
             raise ValueError('Synthetic invalid candidate')
         return original(self, mol)
     monkeypatch.setattr(FakeShapeHandler, 'create_descriptor', create)
-    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCN', 'CCC'],
+    workflow = PhesaWorkflow(PhesaConfig(reference_smiles='CCO', candidate_smiles=['CCN', 'CCC'], write_merged_aligned_candidates_sdf=True,
         run_directory=tmp_path/'run', registry_path=tmp_path/'registry.sqlite'))
     result = workflow.run(workflow.prepare_job())
     assert result.status == JobStatus.FAILED
     assert result.metrics['candidates_succeeded'] == result.metrics['candidates_failed'] == 1
     rows = list(csv.DictReader(result.paths['alignment_manifest_csv'].open()))
     assert [row['outcome'] for row in rows] == ['failed', 'succeeded']
+    assert [row['source_id'] for row in rows] == ['candidate_smiles:1:1', 'candidate_smiles:2:1']
+    assert [row['merged_record_index'] for row in rows] == ['', '1']
 
 
 def test_template_and_gui_metadata():
@@ -902,3 +911,38 @@ def test_allocated_staging_accepts_runtime_string_paths(tmp_path, monkeypatch, f
     assert result.paths['alignment_manifest_csv'].is_file()
     assert isinstance(getattr(workflow.config, field)[0] if field == 'candidate_sdf_files'
                       else getattr(workflow.config, field), str)
+
+
+def test_portable_phesa_roles(tmp_path):
+    pytest.importorskip("caddforge.host", reason="Requires Host API candidate")
+    from caddforge.host import validate_bindings
+
+    ports = PhesaTool.host_input_ports
+    assert "candidate_records_manifest" not in {p.name for p in ports}
+    inspect = PhesaTool.inspect_host_input
+    sdf = tmp_path / "duplicate.sdf"
+    _write_sdf(sdf, [("CCC", "Name"), ("CCN", "Name")])
+    batch = [inspect("candidates", sdf, i, {}) for i in range(2)]
+    assert batch[0].records == ("candidates:1:1", "candidates:1:2")
+    assert batch[1].records == ("candidates:2:1", "candidates:2:2")
+    bindings = {"reference_smiles": [inspect("reference_smiles", "CCO", 0, {})],
+                "candidates": batch}
+    validate_bindings(ports, bindings)
+    with pytest.raises(ValueError, match="exclusive"):
+        validate_bindings(ports, dict(bindings, candidate_smiles=[inspect("candidate_smiles", "CCN", 0, {})]))
+    with pytest.raises(ValueError, match="invalid count"):
+        validate_bindings(ports, {"reference_sdf": [inspect("reference_sdf", sdf, 0, {})],
+                                  "candidates": batch})
+
+
+def test_phesa_sdf_titles_preserve_record_boundaries():
+    import io
+
+    converter = SimpleNamespace(convert=SimpleNamespace(stereo_molecule_to_mol=Chem.MolToMolBlock))
+    blocks = [
+        PhesaWorkflow._stereo_sdf_content(converter, Chem.MolFromSmiles(smiles), title=title)
+        for smiles, title in [("CC", "A\r\n$$$$\nB"), ("CCC", "$$$$")]
+    ]
+    records = list(Chem.ForwardSDMolSupplier(io.BytesIO("".join(blocks).encode())))
+    assert [Chem.MolToSmiles(mol) for mol in records] == ["CC", "CCC"]
+    assert [mol.GetProp("_Name") for mol in records] == ["A ____ B", "____"]

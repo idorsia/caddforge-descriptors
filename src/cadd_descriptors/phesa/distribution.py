@@ -14,7 +14,7 @@ from caddforge.core.execution import load_result_for_job
 from caddforge.core.filesystem import copy_verified, file_sha256
 from caddforge.core.compression import is_gzip_path
 from caddforge.core.runtime_inputs import materialize_gzip_input
-from .workflow import PhesaConfig, PhesaWorkflow, _candidate_id_store
+from .workflow import PAIR_COLUMNS, SCORE_COLUMNS, PhesaConfig, PhesaWorkflow, _candidate_id_store
 
 
 def prepare(config: PhesaConfig, directory: Path, options: DistributionConfig) -> Iterator[PhesaConfig]:
@@ -114,14 +114,10 @@ def collect(parent: Job, config: PhesaConfig, children: list[Job]) -> Result:
     best = None
     representative = None
     missing = []
-    score_columns = ["candidate_id", "source_type", "source", "source_record_index", "source_record_name",
-                     "total_similarity", "pharmacophore_similarity", "shape_similarity", "volume_contribution",
-                     "aligned_reference_sdf", "aligned_candidate_sdf"]
-    pair_columns = [*score_columns, "alignment_id", "candidate_file", "reference_file", "candidate_record_index",
-                    "reference_record_index", "coordinate_frame", "outcome", "error", "candidate_sha256", "reference_sha256"]
+    merged_index = 0
     with _candidate_id_store(True) as score_ids, _candidate_id_store(True) as pair_ids, scores.open("w", newline="") as score_file, pairs.open("w", newline="") as pair_file:
-        score_writer = csv.DictWriter(score_file, score_columns)
-        pair_writer = csv.DictWriter(pair_file, pair_columns)
+        score_writer = csv.DictWriter(score_file, SCORE_COLUMNS)
+        pair_writer = csv.DictWriter(pair_file, PAIR_COLUMNS)
         score_writer.writeheader()
         pair_writer.writeheader()
         for child in children:
@@ -158,6 +154,11 @@ def collect(parent: Job, config: PhesaConfig, children: list[Job]) -> Result:
                                 raise ValueError("Alignment resource content changed after publication")
                     if representative is None and row.get("reference_file"):
                         representative = Path(row["reference_file"])
+                    if config.write_merged_aligned_candidates_sdf and row.get("candidate_file"):
+                        merged_index += 1
+                        row["merged_record_index"] = merged_index
+                    else:
+                        row["merged_record_index"] = None
                     pair_writer.writerow(row)
     copy_verified(scores, manifest)
     reference = aligned / "reference.sdf"

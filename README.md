@@ -698,3 +698,19 @@ Standalone distributed Slurm PhESa submissions now retain the PhESa parent ident
 and schedule collection directly on Slurm. The CLI returns after all arrays and
 the collector are acknowledged; no local completion monitor is needed. Retain the
 shared run directory and its owned tasks for pooled alignment references.
+
+### Portable PheSA (unreleased)
+
+With a Host API capable Core, select exactly one reference (inline SMILES,
+one SDF record or an encoded descriptor) and one ordered candidate source
+(inline SMILES, a SMILES file or a list of SDF files). The retained chunk
+manifest is private. Check Java 21 or newer and pyocl-idor 0.8.3 or newer on
+the worker. Confirm the JVM selected by the runtime in a native test.
+
+Use the alignment manifest for pair identity. Source IDs encode port, one-based
+item and physical record ordinal. The reference ID identifies the reviewed
+source. Each successful pair records its own reference and candidate checksums.
+The frame is input_reference_sdf after restoring both aligned structures for
+an SDF reference, otherwise native_phesa_alignment. The representative reference
+is unsuitable for overlaying all pairs. Only successes have a one-based
+merged_record_index when merged SDF output is enabled. Retain failed rows.

@@ -31,6 +31,13 @@ from cadd_descriptors.inputs import load_smiles_file, iter_smiles_file
 
 logger = logging.getLogger(__name__)
 
+SCORE_COLUMNS = ["candidate_id", "source_type", "source", "source_record_index", "source_record_name",
+                     "total_similarity", "pharmacophore_similarity", "shape_similarity", "volume_contribution",
+                     "aligned_reference_sdf", "aligned_candidate_sdf"]
+PAIR_COLUMNS = [*SCORE_COLUMNS, "source_id", "reference_id", "merged_record_index", "alignment_id", "candidate_file", "reference_file", "candidate_record_index",
+                    "reference_record_index", "coordinate_frame", "outcome", "error", "candidate_sha256", "reference_sha256"]
+
+
 
 @contextmanager
 def _candidate_id_store(on_disk: bool):
@@ -299,6 +306,7 @@ class PhesaWorkflow(Workflow):
                 for idx, smiles in enumerate(self.config.candidate_smiles, start=1):
                     yield {
                             "candidate_id": _unique_id(f"candidate_{idx}"),
+                            "source_id": f"candidate_smiles:{idx}:1",
                             "source_type": "smiles",
                             "source": smiles,
                             "smiles": smiles,
@@ -312,6 +320,7 @@ class PhesaWorkflow(Workflow):
                 for index, item in enumerate(iter_smiles_file(path, self.config.candidate_smiles_column, format=mode), 1):
                     yield {"candidate_id": _unique_id(item.get("name") or f"candidate_{index}"),
                                     "source_type": "smiles_file", "source": str(path),
+                            "source_id": f"candidate_smiles_file:1:{item.get('source_record_index') or index}",
                                     "source_record_index": int(item.get("source_record_index") or index), "source_record_name": item.get("name"),
                                     "smiles": item["smiles"], "sdf_file": None}
                 return
@@ -341,6 +350,7 @@ class PhesaWorkflow(Workflow):
                         yield {
                                 "candidate_id": candidate_id,
                                 "source_type": "sdf",
+                                "source_id": f"candidates:{idx}:{record_index}",
                                 "source": str(path),
                                 "source_record_index": record_index,
                                 "source_record_name": record_name,
@@ -374,6 +384,7 @@ class PhesaWorkflow(Workflow):
 
         if self.config.reference_smiles:
             ref_mol = pyocl.convert.smiles_to_stereo_molecule(self.config.reference_smiles)
+            self._require_atoms(ref_mol)
             ref_handler = DescriptorHandlerShape(
                 instance=None,
                 single_base_conformation=False,
@@ -384,10 +395,18 @@ class PhesaWorkflow(Workflow):
 
         if self.config.reference_sdf:
             ref_mol = pyocl.convert.mol_file_to_stereo_molecule(str(self.config.reference_sdf))
+            self._require_atoms(ref_mol)
             ref_handler = DescriptorHandlerShapeOneConf()
             return ref_mol, ref_handler.create_descriptor(ref_mol), "sdf", ref_handler
 
         raise ValueError("No reference configured.")
+
+    @staticmethod
+    def _require_atoms(molecule: Any) -> None:
+        """Reject empty conversions before the native shape solver can stall."""
+        count = getattr(molecule, "get_all_atoms", None)
+        if molecule is None or (callable(count) and count() == 0):
+            raise ValueError("PheSA conversion yielded no atoms")
 
     def _load_candidate(self, pyocl, record: dict[str, Any]):
         if record["smiles"] is not None:
@@ -420,6 +439,8 @@ class PhesaWorkflow(Workflow):
             raise RuntimeError("pyocl.convert.stereo_molecule_to_mol is not available.")
         mol_content = str(converter(stereo_mol)).rstrip()
         if title:
+            # SDF titles occupy a single line. Keep the original name in the manifest.
+            title = " ".join(title.splitlines()).replace("$$$$", "____")
             lines = mol_content.splitlines()
             if lines:
                 lines[0] = title
@@ -473,19 +494,7 @@ class PhesaWorkflow(Workflow):
 
     @staticmethod
     def _write_scores_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-        fieldnames = [
-            "candidate_id",
-            "source_type",
-            "source",
-            "source_record_index",
-            "source_record_name",
-            "total_similarity",
-            "pharmacophore_similarity",
-            "shape_similarity",
-            "volume_contribution",
-            "aligned_reference_sdf",
-            "aligned_candidate_sdf",
-        ]
+        fieldnames = SCORE_COLUMNS
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fieldnames)
             writer.writeheader()
@@ -617,9 +626,13 @@ class PhesaWorkflow(Workflow):
             progress = reporter.stage("candidate_scoring", total=len(candidates), unit="candidate attempts", summary="Scoring candidates; costs vary between molecules")
             for index, record in enumerate(candidates, 1):
                 candidate_id = record["candidate_id"]
+                reference_port = {"sdf": "reference_sdf", "smiles": "reference_smiles",
+                                  "phesa": "reference_phesa_file"}[reference_mode]
+                identity = {"reference_id": f"{reference_port}:1:1", "source_id": record.get("source_id")}
                 try:
                     progress.update(index - 1, summary=f"Generating conformers for {candidate_id}", candidate_id=candidate_id, operation="conformer_generation")
                     candidate_mol = self._load_candidate(pyocl, record)
+                    self._require_atoms(candidate_mol)
                     candidate_handler = self._candidate_handler(DescriptorHandlerShape)
                     candidate_shape = candidate_handler.create_descriptor(candidate_mol)
                     progress.update(index - 1, summary=f"Aligning {candidate_id}", operation="alignment")
@@ -644,8 +657,6 @@ class PhesaWorkflow(Workflow):
                         candidate_sdf,
                         title=candidate_title,
                     )
-                    if self.config.write_merged_aligned_candidates_sdf:
-                        merged_candidate_sdf_blocks.append(candidate_sdf_content)
 
                     total_similarity = self._component_at(components, 0)
                     row = {
@@ -661,16 +672,20 @@ class PhesaWorkflow(Workflow):
                         "aligned_reference_sdf": str(aligned_reference_sdf),
                         "aligned_candidate_sdf": str(candidate_sdf),
                     }
-                    candidate_results.append(row)
-                    alignment_rows.append({**row, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
+                    pair = {**row, **identity, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
                                            "candidate_sha256": file_sha256(candidate_sdf), "reference_sha256": file_sha256(paired_reference),
                                            "reference_file": str(paired_reference), "candidate_record_index": 1,
                                            "reference_record_index": 1, "coordinate_frame": "input_reference_sdf" if reference_mode == "sdf" else "native_phesa_alignment",
-                                           "outcome": "succeeded", "error": ""})
+                                           "outcome": "succeeded", "error": ""}
+                    if self.config.write_merged_aligned_candidates_sdf:
+                        merged_candidate_sdf_blocks.append(candidate_sdf_content)
+                        pair["merged_record_index"] = len(merged_candidate_sdf_blocks)
+                    candidate_results.append(row)
+                    alignment_rows.append(pair)
                 except Exception as exc:  # pragma: no cover - per-candidate guard
                     logger.exception("PheSA failed for %s: %s", candidate_id, exc)
                     failures.append({"candidate_id": candidate_id, "error": str(exc)})
-                    alignment_rows.append({"alignment_id": candidate_id, "candidate_id": candidate_id, "outcome": "failed", "error": str(exc)})
+                    alignment_rows.append({**identity, "alignment_id": candidate_id, "candidate_id": candidate_id, "outcome": "failed", "error": str(exc)})
                 finally:
                     reporter.tasks({"succeeded": len(candidate_results), "failed": len(failures), "pending": len(candidates) - index}, label="Candidates")
                     progress.update(index, summary=f"Processed {index}/{len(candidates)} candidates")
@@ -706,7 +721,7 @@ class PhesaWorkflow(Workflow):
                 )
 
             alignment_manifest = results_dir / "alignments.csv"
-            columns = list(dict.fromkeys(key for row in alignment_rows for key in row))
+            columns = PAIR_COLUMNS
             with alignment_manifest.open("w", newline="", encoding="utf-8") as stream:
                 writer = csv.DictWriter(stream, columns)
                 writer.writeheader()
