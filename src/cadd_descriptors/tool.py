@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
+
 from caddforge.core import (
     ArtifactKind,
     InputPort,
@@ -96,6 +98,14 @@ class PhesaTool(ToolPlugin):
             required=False,
         ),
     )
+
+    if find_spec("caddforge.host") is not None:
+        from .phesa import host as _host
+
+        host_spec = _host.SPEC
+        host_input_ports = _host.inputs(input_ports)
+        output_ports = _host.outputs(output_ports)
+        inspect_host_input = staticmethod(_host.inspect_input)
 
 
 class DimorphiteTool(ToolPlugin):

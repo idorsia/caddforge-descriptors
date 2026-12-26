@@ -117,7 +117,8 @@ def collect(parent: Job, config: PhesaConfig, children: list[Job]) -> Result:
     score_columns = ["candidate_id", "source_type", "source", "source_record_index", "source_record_name",
                      "total_similarity", "pharmacophore_similarity", "shape_similarity", "volume_contribution",
                      "aligned_reference_sdf", "aligned_candidate_sdf"]
-    pair_columns = [*score_columns, "alignment_id", "candidate_file", "reference_file", "candidate_record_index",
+    merged_index = 0
+    pair_columns = [*score_columns, "source_id", "reference_id", "merged_record_index", "alignment_id", "candidate_file", "reference_file", "candidate_record_index",
                     "reference_record_index", "coordinate_frame", "outcome", "error", "candidate_sha256", "reference_sha256"]
     with _candidate_id_store(True) as score_ids, _candidate_id_store(True) as pair_ids, scores.open("w", newline="") as score_file, pairs.open("w", newline="") as pair_file:
         score_writer = csv.DictWriter(score_file, score_columns)
@@ -158,6 +159,11 @@ def collect(parent: Job, config: PhesaConfig, children: list[Job]) -> Result:
                                 raise ValueError("Alignment resource content changed after publication")
                     if representative is None and row.get("reference_file"):
                         representative = Path(row["reference_file"])
+                    if config.write_merged_aligned_candidates_sdf and row.get("candidate_file"):
+                        merged_index += 1
+                        row["merged_record_index"] = merged_index
+                    else:
+                        row["merged_record_index"] = None
                     pair_writer.writerow(row)
     copy_verified(scores, manifest)
     reference = aligned / "reference.sdf"

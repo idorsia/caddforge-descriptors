@@ -299,6 +299,7 @@ class PhesaWorkflow(Workflow):
                 for idx, smiles in enumerate(self.config.candidate_smiles, start=1):
                     yield {
                             "candidate_id": _unique_id(f"candidate_{idx}"),
+                            "source_id": f"candidate_smiles:{idx}:1",
                             "source_type": "smiles",
                             "source": smiles,
                             "smiles": smiles,
@@ -312,6 +313,7 @@ class PhesaWorkflow(Workflow):
                 for index, item in enumerate(iter_smiles_file(path, self.config.candidate_smiles_column, format=mode), 1):
                     yield {"candidate_id": _unique_id(item.get("name") or f"candidate_{index}"),
                                     "source_type": "smiles_file", "source": str(path),
+                            "source_id": f"candidate_smiles_file:1:{item.get('source_record_index') or index}",
                                     "source_record_index": int(item.get("source_record_index") or index), "source_record_name": item.get("name"),
                                     "smiles": item["smiles"], "sdf_file": None}
                 return
@@ -341,6 +343,7 @@ class PhesaWorkflow(Workflow):
                         yield {
                                 "candidate_id": candidate_id,
                                 "source_type": "sdf",
+                                "source_id": f"candidates:{idx}:{record_index}",
                                 "source": str(path),
                                 "source_record_index": record_index,
                                 "source_record_name": record_name,
@@ -617,6 +620,9 @@ class PhesaWorkflow(Workflow):
             progress = reporter.stage("candidate_scoring", total=len(candidates), unit="candidate attempts", summary="Scoring candidates; costs vary between molecules")
             for index, record in enumerate(candidates, 1):
                 candidate_id = record["candidate_id"]
+                reference_port = {"sdf": "reference_sdf", "smiles": "reference_smiles",
+                                  "phesa": "reference_phesa_file"}[reference_mode]
+                identity = {"reference_id": f"{reference_port}:1:1", "source_id": record.get("source_id")}
                 try:
                     progress.update(index - 1, summary=f"Generating conformers for {candidate_id}", candidate_id=candidate_id, operation="conformer_generation")
                     candidate_mol = self._load_candidate(pyocl, record)
@@ -644,8 +650,6 @@ class PhesaWorkflow(Workflow):
                         candidate_sdf,
                         title=candidate_title,
                     )
-                    if self.config.write_merged_aligned_candidates_sdf:
-                        merged_candidate_sdf_blocks.append(candidate_sdf_content)
 
                     total_similarity = self._component_at(components, 0)
                     row = {
@@ -661,16 +665,20 @@ class PhesaWorkflow(Workflow):
                         "aligned_reference_sdf": str(aligned_reference_sdf),
                         "aligned_candidate_sdf": str(candidate_sdf),
                     }
-                    candidate_results.append(row)
-                    alignment_rows.append({**row, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
+                    pair = {**row, **identity, "alignment_id": candidate_id, "candidate_file": str(candidate_sdf),
                                            "candidate_sha256": file_sha256(candidate_sdf), "reference_sha256": file_sha256(paired_reference),
                                            "reference_file": str(paired_reference), "candidate_record_index": 1,
                                            "reference_record_index": 1, "coordinate_frame": "input_reference_sdf" if reference_mode == "sdf" else "native_phesa_alignment",
-                                           "outcome": "succeeded", "error": ""})
+                                           "outcome": "succeeded", "error": ""}
+                    if self.config.write_merged_aligned_candidates_sdf:
+                        merged_candidate_sdf_blocks.append(candidate_sdf_content)
+                        pair["merged_record_index"] = len(merged_candidate_sdf_blocks)
+                    candidate_results.append(row)
+                    alignment_rows.append(pair)
                 except Exception as exc:  # pragma: no cover - per-candidate guard
                     logger.exception("PheSA failed for %s: %s", candidate_id, exc)
                     failures.append({"candidate_id": candidate_id, "error": str(exc)})
-                    alignment_rows.append({"alignment_id": candidate_id, "candidate_id": candidate_id, "outcome": "failed", "error": str(exc)})
+                    alignment_rows.append({**identity, "alignment_id": candidate_id, "candidate_id": candidate_id, "outcome": "failed", "error": str(exc)})
                 finally:
                     reporter.tasks({"succeeded": len(candidate_results), "failed": len(failures), "pending": len(candidates) - index}, label="Candidates")
                     progress.update(index, summary=f"Processed {index}/{len(candidates)} candidates")
