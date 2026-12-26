@@ -186,3 +186,15 @@ def test_noise_and_duplicate_numeric_sdf_titles(tmp_path: Path) -> None:
     assert result.metrics["noise_count"] == 2
     assert result.metrics["num_clusters"] == 0
     assert pd.read_csv(result.paths["centroids_csv"]).empty
+
+
+def test_missing_identifier_is_not_replaced(tmp_path: Path) -> None:
+    cfg = ClusterMoleculesConfig(
+        input_path=_write_input(tmp_path),
+        id_column="cod",
+        registry_path=tmp_path / "jobs.sqlite", run_directory=tmp_path / "run",
+    )
+    workflow = ClusterMoleculesWorkflow(cfg)
+    result = workflow.run(workflow.prepare_job())
+    assert result.status == JobStatus.FAILED
+    assert "identifier column" in result.metrics["error"]

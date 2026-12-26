@@ -144,14 +144,14 @@ class AniConformersConfig(BaseConfig):
 
     @classmethod
     def example_dict(cls) -> dict[str, Any]:
-        """Provide richer examples for batch and single-molecule usage."""
+        """Show one active molecule source and keep batch alternatives visible."""
         example = super().example_dict()
         example.update(
             {
                 "smiles": "CCO",
-                "smiles_list": ["CCO", "CCN"],
-                "smiles_file": "batch.smi",
-                "structure_file": "batch.sdf",
+                "smiles_list": None,
+                "smiles_file": None,
+                "structure_file": None,
                 "smiles_column": "smiles",
             }
         )

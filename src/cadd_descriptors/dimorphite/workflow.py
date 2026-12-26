@@ -120,12 +120,14 @@ class DimorphiteConfig(BaseConfig):
         description="Column name to read from a delimited SMILES file (CSV/TSV).",
     )
     ph_min: float = Field(
+        title="Minimum pH",
         default=6.4,
         ge=-5.0,
         le=20.0,
         description="Lower bound of the enumerated pH window.",
     )
     ph_max: float = Field(
+        title="Maximum pH",
         default=8.4,
         ge=-5.0,
         le=20.0,

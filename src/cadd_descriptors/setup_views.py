@@ -1,6 +1,12 @@
 """Workbench declarations for local descriptor calculations."""
 
-from caddforge.gui import GuiFieldGroup, GuiInputChoiceSpec, GuiResultView, GuiToolSpec
+from caddforge.gui import (
+    GuiFieldGroup,
+    GuiInputChoiceSpec,
+    GuiResultColumn,
+    GuiResultView,
+    GuiToolSpec,
+)
 
 from .tool import AniConformersTool, AniPsaTool, ClusterMoleculesTool, DimorphiteTool
 
@@ -42,6 +48,19 @@ def descriptor(
         if "structure_file" in fields:
             options.append(GuiFieldGroup("SDF", ("structure_file",), step="inputs"))
         choices = (GuiInputChoiceSpec("seeds", "Molecules", tuple(options)),)
+    columns = ()
+    if tool is AniPsaTool:
+        columns = (
+            GuiResultColumn("source_record", "Source record", "number"),
+            GuiResultColumn("smiles", "SMILES"),
+            GuiResultColumn("name", "Name"),
+            GuiResultColumn("boltzmann_avg_psa", "Weighted PSA", "number", "Å²"),
+            GuiResultColumn("num_clusters", "Clusters", "number"),
+            GuiResultColumn("num_representatives", "Representatives", "number"),
+            GuiResultColumn("top_conf_ids", "Conformer IDs"),
+            GuiResultColumn("top_ani_energies_hartree", "ANI energies", unit="Hartree"),
+            GuiResultColumn("top_psa", "Conformer PSA", unit="Å²"),
+        )
     return GuiToolSpec(
         tool_id=f"descriptors/{tool.name}",
         title=title,
@@ -51,7 +70,10 @@ def descriptor(
         groups=tuple(groups),
         fixed_fields=fixed,
         input_choices=choices,
-        results=(GuiResultView("metrics"), GuiResultView("table", label, table)),
+        results=(
+            GuiResultView("metrics"),
+            GuiResultView("table", label, table, columns),
+        ),
     )
 
 

@@ -65,6 +65,9 @@ def rows(data):
 
 def test_host_cluster(client):
     table = upload(client, "smiles,code\nCCO,001\nBAD,002\nCCN,001\n")
+    tool = check_descriptor(client, "descriptors/cluster-molecules")
+    with pytest.raises(ValueError, match="Example rejected"):
+        check_review(client, tool, {"molecules": table}, {"id_column": "cod"})
     output = execute(
         client, "cluster-molecules", {"molecules": table}, {"id_column": "code"}
     )

@@ -306,6 +306,8 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         elif path.suffix.lower() in {".csv", ".tsv"}:
             sep = "," if path.suffix.lower() == ".csv" else "\t"
             df = pd.read_csv(path, sep=sep, dtype=str, keep_default_na=False, skip_blank_lines=False)
+            if cfg.id_column and cfg.id_column not in df.columns:
+                raise ValueError(f"Missing identifier column {cfg.id_column!r}")
         else:
             raise ValueError("Unsupported input format; use .smi, .smiles, .sdf, .csv, or .tsv")
 

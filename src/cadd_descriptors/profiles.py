@@ -32,13 +32,14 @@ TABLES = {
         Column(
             "boltzmann_avg_psa",
             "Legacy Boltzmann PSA (unclassified atoms may have zero radius)",
+            unit="Å²",
         ),
     ),
     "ranked_conformers_csv": (
         SOURCE,
         Column("rank", "rank within seed", ranking="ascending"),
         Column("sdf_record", "ranked_conformers_sdf:one_based_record"),
-        Column("ani_energy_hartree", "ANI energy in Hartree", ranking="ascending"),
+        Column("ani_energy_hartree", "ANI energy", unit="Hartree", ranking="ascending"),
     ),
     "assignments_csv": (
         SOURCE,
@@ -119,6 +120,8 @@ def inspect(
             with value.open(encoding="utf-8-sig", newline="") as stream:
                 reader = csv.reader(stream, delimiter="," if fmt == "csv" else "\t")
                 header = next(reader, [])
+                if settings.get("id_column") and settings["id_column"] not in header:
+                    raise ValueError("Missing identifier column")
                 if column not in header or len(header) != len(set(header)):
                     raise ValueError("Expected unique headers including SMILES column")
                 positions = []
