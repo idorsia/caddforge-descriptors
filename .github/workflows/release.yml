@@ -72,6 +72,7 @@ jobs:
       - name: Test installed wheel outside the checkout
         env:
           MPLBACKEND: Agg
+          CADDFORGE_NATIVE_PHESA_TEST: "1"
           OMP_NUM_THREADS: '1'
           OPENBLAS_NUM_THREADS: '1'
         run: python scripts/run_ci_tests.py
