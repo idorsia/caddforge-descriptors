@@ -103,7 +103,8 @@ def inspect(
     if isinstance(value, str):
         if not value.strip():
             raise ValueError("Missing SMILES")
-        return Item(format="smiles", records=(str(index + 1),))
+        identifier = f"mol_{index + 1}" if tool.name == "dimorphite" else str(index + 1)
+        return Item(format="smiles", records=(identifier,))
     fmt = value.suffix.lower().lstrip(".")
     column = settings.get("smiles_column", "smiles")
     if name == "molecules":
@@ -131,7 +132,7 @@ def inspect(
                     positions.append(ordinal)
     elif tool.name == "dimorphite":
         config = tool.config_cls(**{name: value}, smiles_column=column)
-        positions = [row["index"] for row in config.input_records()]
+        return Item(format=fmt, records=tuple(row["id"] for row in config.input_records()))
     else:
         entries = (
             load_structure_file(value)
