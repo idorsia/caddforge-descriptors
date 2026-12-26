@@ -725,3 +725,43 @@ unsupported. Failed checks produce a failed candidate without a score or
 merged record. Recompute affected chiral SDF candidates from earlier builds.
 Changing displayed coordinates alone cannot repair a score for the wrong
 stereoisomer.
+
+## Unreleased local Workbench and Host v1 profiles
+
+The installed environment can expose ANI PSA, ANI conformers, clustering and
+Dimorphite alongside PheSA. Select a molecule source in Inputs, review the
+method settings and use local execution. The Workbench uses the existing
+configuration models and CSV result views. Host v1 uses the same producer
+through `python -m caddforge.host`. The GUI and Host profiles keep output
+paths and temporary directories under producer control.
+
+- For ANI PSA or conformers choose one SMILES, a list or a SMILES file.
+  Conformer generation also accepts SDF. Stage TorchANI's ANI2x weights
+  in the execution user's model cache before offline runs. Package checks
+  alone do not verify weights or an accelerator. CPU qualification uses
+  `device: cpu`. Generated coordinates have their own frame. Never overlay
+  them on the original SDF as aligned structures.
+- Read one-based `source_record` in the PSA or conformer table. In
+  `ranked_conformers.csv`, `rank` starts at one for each seed in ascending
+  ANI energy order. `sdf_record` identifies the exact one-based output SDF
+  position. The worker also retains `ani_summary.json` for the scientific
+  data independently of the CLI job record.
+- Clustering accepts CSV, TSV, SMILES files or SDF. Use `source_record` for
+  membership and `centroid_source_record` to join representatives. Skipped
+  invalid molecules leave gaps. Names and user IDs can repeat.
+- Dimorphite accepts the same input alternatives as ANI conformers. Use
+  `input_index` and `variant_index` to join states to their seed. Variant
+  order carries no energy ranking. The SMILES file contains no coordinates.
+  Select `ignore_failed_inputs` to retain successful products in mixed runs
+  and inspect failed rows in the CSV before reuse.
+
+The installed Host tests use the frozen client. Set
+`CADDFORGE_NATIVE_ANI_TEST=1` with cached weights for real CPU calculations.
+
+For density-based clustering, label -1 denotes noise. Those rows have no
+representative and are excluded from the cluster count. For reproducibility,
+ANI PSA retains the legacy RDKit FreeSASA atom classification. Unclassified
+ligand atoms can receive zero radii, leaving only the solvent probe contribution.
+Interpret this as a legacy descriptor, unsuitable for comparison with a surface
+calculated using explicit ligand van der Waals radii. Relative energies are
+now calculated in double precision before converting Hartree to kJ/mol.

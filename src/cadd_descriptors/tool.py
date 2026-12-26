@@ -33,6 +33,10 @@ class AniPsaTool(ToolPlugin):
     input_ports = (
         InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False),
     )
+    output_ports = (
+        OutputPort("results_json", ArtifactKind.FILE, "results_json"),
+        OutputPort("results_csv", ArtifactKind.TABULAR_SCORES, "results_csv"),
+    )
 
 
 class AniConformersTool(ToolPlugin):
@@ -51,6 +55,11 @@ class AniConformersTool(ToolPlugin):
             required=False,
         ),
     )
+    output_ports = (
+        OutputPort("results_json", ArtifactKind.FILE, "results_json"),
+        OutputPort("ranked_conformers_sdf", ArtifactKind.MOLECULE_COLLECTION, "ranked_conformers_sdf"),
+        OutputPort("ranked_conformers_csv", ArtifactKind.TABULAR_SCORES, "ranked_conformers_csv"),
+    )
 
 
 class ClusterMoleculesTool(ToolPlugin):
@@ -61,6 +70,13 @@ class ClusterMoleculesTool(ToolPlugin):
     config_cls = ClusterMoleculesConfig
     workflow_cls = ClusterMoleculesWorkflow
     input_ports = (InputPort("molecules", ArtifactKind.MOLECULE_COLLECTION, "input_path"),)
+    output_ports = (
+        OutputPort("assignments_csv", ArtifactKind.TABULAR_SCORES, "assignments_csv"),
+        OutputPort("centroids_csv", ArtifactKind.TABULAR_SCORES, "centroids_csv"),
+        OutputPort("summary_json", ArtifactKind.FILE, "summary_json"),
+        OutputPort("log", ArtifactKind.FILE, "log"),
+        OutputPort("planning_json", ArtifactKind.FILE, "planning_json", required=False),
+    )
 
 
 class PhesaTool(ToolPlugin):
@@ -155,3 +171,12 @@ class DimorphiteTool(ToolPlugin):
         )
         for field in ("smiles_file", "structure_file")
     )
+
+
+if find_spec("caddforge.host") is not None:
+    from .profiles import configure
+
+    configure(AniPsaTool, ("torchani", "torch"))
+    configure(AniConformersTool, ("torchani", "torch"))
+    configure(ClusterMoleculesTool, ("scikit-learn", "pandas"))
+    configure(DimorphiteTool, ("dimorphite-dl",))

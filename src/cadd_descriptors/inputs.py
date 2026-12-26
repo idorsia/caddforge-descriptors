@@ -30,24 +30,26 @@ def load_smiles_file(path: Path, smiles_column: str, *, format: str | None = Non
 
     delimiter = "\t" if "\t" in content[0] or path.suffix.lower() in {".tsv", ".smi"} else ","
 
-    if smiles_column and _looks_tabular(content[0]) and smiles_column in content[0]:
+    if path.suffix.lower() in {".csv", ".tsv"} or (smiles_column and _looks_tabular(content[0]) and smiles_column in content[0]):
         reader = csv.DictReader(content, delimiter=delimiter)
         if not reader.fieldnames or smiles_column not in reader.fieldnames:
             raise ValueError(
                 f"Column '{smiles_column}' not found in SMILES file headers: {reader.fieldnames}"
             )
         records = []
-        for row in reader:
+        for ordinal, row in enumerate(reader, 1):
+            if None in row or len(set(reader.fieldnames)) != len(reader.fieldnames):
+                raise ValueError("Expected distinct columns and a matching CSV row")
             smiles_val = (row.get(smiles_column) or "").strip()
             name_val = None
             if "name" in row and row["name"]:
                 name_val = row["name"].strip()
             if smiles_val:
-                records.append({"smiles": smiles_val, "name": name_val or None})
+                records.append({"source_record": str(ordinal), "smiles": smiles_val, "name": name_val or None})
     else:
         reader = csv.reader(content, delimiter=delimiter)
         records = []
-        for row in reader:
+        for ordinal, row in enumerate(reader, 1):
             if not row:
                 continue
             fields = list(row)
@@ -60,7 +62,7 @@ def load_smiles_file(path: Path, smiles_column: str, *, format: str | None = Non
             if not smiles_val or smiles_val.startswith("#"):
                 continue
             name_val = fields[1].strip() if len(fields) > 1 and fields[1] else None
-            records.append({"smiles": smiles_val, "name": name_val})
+            records.append({"source_record": str(ordinal), "smiles": smiles_val, "name": name_val})
 
     records = normalize_smiles_records(records)
     if not records:
@@ -70,7 +72,8 @@ def load_smiles_file(path: Path, smiles_column: str, *, format: str | None = Non
 
 def records_from_smiles_list(smiles_values: Iterable[str]) -> list[dict[str, str | None]]:
     """Build record dicts from an inline list of SMILES."""
-    return normalize_smiles_records({"smiles": value, "name": None} for value in smiles_values)
+    return normalize_smiles_records({"smiles": value, "name": None, "source_record": str(i)}
+                                    for i, value in enumerate(smiles_values, 1))
 
 
 def normalize_smiles_records(
@@ -83,7 +86,7 @@ def normalize_smiles_records(
         if not smiles_val:
             continue
         name_val = record.get("name").strip() if record.get("name") else None
-        normalized.append({"smiles": smiles_val, "name": name_val})
+        normalized.append({**record, "smiles": smiles_val, "name": name_val})
     return normalized
 
 
@@ -99,14 +102,14 @@ def load_structure_file(path: Path) -> list[dict[str, str | None | Chem.Mol]]:
         raise ValueError(f"Unsupported structure format for {path} (expected .sdf).")
 
     records: list[dict[str, str | None | Chem.Mol]] = []
-    for mol in supplier:
+    for ordinal, mol in enumerate(supplier, 1):
         if mol is None:
             continue
         name_val = mol.GetProp("_Name") if mol.HasProp("_Name") else None
         if not name_val and mol.HasProp("name"):
             name_val = mol.GetProp("name")
         smiles_val = Chem.MolToSmiles(mol)
-        records.append({"smiles": smiles_val, "name": name_val, "mol": mol})
+        records.append({"source_record": str(ordinal), "smiles": smiles_val, "name": name_val, "mol": mol})
 
     if not records:
         raise ValueError(f"No valid molecules could be read from {path}")

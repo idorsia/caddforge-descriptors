@@ -120,12 +120,14 @@ class DimorphiteConfig(BaseConfig):
         description="Column name to read from a delimited SMILES file (CSV/TSV).",
     )
     ph_min: float = Field(
+        title="Minimum pH",
         default=6.4,
         ge=-5.0,
         le=20.0,
         description="Lower bound of the enumerated pH window.",
     )
     ph_max: float = Field(
+        title="Maximum pH",
         default=8.4,
         ge=-5.0,
         le=20.0,
@@ -311,7 +313,7 @@ class DimorphiteWorkflow(Workflow):
     def prepare_job(self) -> Job:
         """Allocate the run directory, persist metadata/config, and register the job."""
         job_id = uuid4().hex
-        run_dir = self._default_run_directory(job_id)
+        run_dir = self._default_run_directory(job_id).resolve()
         run_dir.mkdir(parents=True, exist_ok=True)
         job = Job(
             id=job_id,

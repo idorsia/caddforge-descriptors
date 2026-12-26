@@ -83,8 +83,8 @@ def boltzmann_weights_from_energies(
     HARTREE_TO_KJ_MOL = 2625.499638  # kJ/mol
     R_KJ_MOLK = 0.008314462618  # kJ/mol/K
 
-    energies_kj = energies_hartree * HARTREE_TO_KJ_MOL
-    energies_rel = energies_kj - energies_kj.min()
+    energies = np.asarray(energies_hartree, dtype=np.float64)
+    energies_rel = (energies - energies.min()) * HARTREE_TO_KJ_MOL
 
     beta = 1.0 / (R_KJ_MOLK * temperature)
     exps = np.exp(-beta * energies_rel)
