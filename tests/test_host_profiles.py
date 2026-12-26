@@ -66,8 +66,15 @@ def rows(data):
 def test_host_cluster(client):
     table = upload(client, "smiles,code\nCCO,001\nBAD,002\nCCN,001\n")
     tool = check_descriptor(client, "descriptors/cluster-molecules")
-    with pytest.raises(ValueError, match="Example rejected"):
-        check_review(client, tool, {"molecules": table}, {"id_column": "cod"})
+    failure = client.request(
+        "review",
+        tool=tool["id"],
+        descriptor=tool["descriptor_fingerprint"],
+        inputs={"molecules": table},
+        settings={"id_column": "cod"},
+    )
+    assert failure["error"] == "validation_failed"
+    assert failure["fields"][0]["loc"] == ["inputs", "molecules", 0]
     output = execute(
         client, "cluster-molecules", {"molecules": table}, {"id_column": "code"}
     )
@@ -148,3 +155,8 @@ def test_gui_profiles(tmp_path):
         key = "input_path" if name == "cluster-molecules" else "smiles_file"
         cfg, errors = wb.validate("descriptors", name, {key: path})
         assert cfg and not errors, errors
+
+    descriptor, _, _ = wb.resolve("descriptors", "ani-psa")
+    columns = {c.key: c for c in descriptor.results[1].columns}
+    assert columns["boltzmann_avg_psa"].unit == columns["top_psa"].unit == "Å²"
+    assert columns["top_psa"].type == "string"
