@@ -57,3 +57,27 @@ def test_native_serial_and_distributed_results_agree(tmp_path, reference_mode):
                     point = query.GetConformer().GetAtomPosition(index)
                     observed = aligned.GetConformer().GetAtomPosition(target)
                     assert tuple(observed) == pytest.approx(tuple(point), abs=1e-3)
+
+
+@pytest.mark.skipif(os.environ.get("CADDFORGE_NATIVE_PHESA_TEST") != "1", reason="Explicit Java/OpenChemLib qualification")
+def test_invalid_smiles_retains_successful_merged_positions(tmp_path):
+    from cadd_descriptors.phesa.workflow import PhesaConfig, PhesaWorkflow
+    from caddforge.core import JobStatus
+    from rdkit import Chem
+
+    source = tmp_path / "library.smi"
+    source.write_text("CCN Dup\nC1 Dup\nCCO Dup\nCCC Dup\n")
+    config = PhesaConfig(reference_smiles="CCO", candidate_smiles_file=source,
+                         max_confs=2, write_merged_aligned_candidates_sdf=True,
+                         run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite")
+    workflow = PhesaWorkflow(config)
+    result = workflow.run(workflow.prepare_job())
+    assert result.status == JobStatus.FAILED
+    with result.paths["alignment_manifest_csv"].open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len({row["candidate_id"] for row in rows}) == 4
+    assert [row["source_id"] for row in rows] == [f"candidate_smiles_file:1:{i}" for i in range(1,5)]
+    assert [row["merged_record_index"] for row in rows] == ["1", "", "2", "3"]
+    assert "no atoms" in rows[1]["error"]
+    molecules = Chem.SDMolSupplier(str(result.paths["merged_aligned_candidates_sdf"]))
+    assert [Chem.MolToSmiles(mol) for mol in molecules] == ["CCN", "CCO", "CCC"]

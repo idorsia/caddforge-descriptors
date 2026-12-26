@@ -384,6 +384,7 @@ class PhesaWorkflow(Workflow):
 
         if self.config.reference_smiles:
             ref_mol = pyocl.convert.smiles_to_stereo_molecule(self.config.reference_smiles)
+            self._require_atoms(ref_mol)
             ref_handler = DescriptorHandlerShape(
                 instance=None,
                 single_base_conformation=False,
@@ -394,10 +395,18 @@ class PhesaWorkflow(Workflow):
 
         if self.config.reference_sdf:
             ref_mol = pyocl.convert.mol_file_to_stereo_molecule(str(self.config.reference_sdf))
+            self._require_atoms(ref_mol)
             ref_handler = DescriptorHandlerShapeOneConf()
             return ref_mol, ref_handler.create_descriptor(ref_mol), "sdf", ref_handler
 
         raise ValueError("No reference configured.")
+
+    @staticmethod
+    def _require_atoms(molecule: Any) -> None:
+        """Reject empty conversions before the native shape solver can stall."""
+        count = getattr(molecule, "get_all_atoms", None)
+        if molecule is None or (callable(count) and count() == 0):
+            raise ValueError("PheSA conversion yielded no atoms")
 
     def _load_candidate(self, pyocl, record: dict[str, Any]):
         if record["smiles"] is not None:
@@ -623,6 +632,7 @@ class PhesaWorkflow(Workflow):
                 try:
                     progress.update(index - 1, summary=f"Generating conformers for {candidate_id}", candidate_id=candidate_id, operation="conformer_generation")
                     candidate_mol = self._load_candidate(pyocl, record)
+                    self._require_atoms(candidate_mol)
                     candidate_handler = self._candidate_handler(DescriptorHandlerShape)
                     candidate_shape = candidate_handler.create_descriptor(candidate_mol)
                     progress.update(index - 1, summary=f"Aligning {candidate_id}", operation="alignment")
