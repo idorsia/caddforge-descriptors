@@ -181,7 +181,7 @@ class ClusterMoleculesWorkflow(Workflow):  # type: ignore[misc]
         results_dir = run_dir / "results"
         results_dir.mkdir(parents=True, exist_ok=True)
 
-        log_path = run_dir / "stdout.log"
+        log_path = run_dir / "worker.log"
         run_logger = logging.getLogger(__name__)
         report_stage("Molecular clustering")
         started_at = datetime.now().astimezone()
