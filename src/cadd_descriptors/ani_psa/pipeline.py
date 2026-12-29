@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
 import logging
-
-from cadd_descriptors.surface.psa import (
-    compute_3d_psa_for_conformer, compute_3d_psa_for_conformers,
-    boltzmann_weights_from_energies, boltzmann_averaged_psa,
-)
-import torch
+from typing import TYPE_CHECKING, Any
 
 from cadd_descriptors.ani_utils import (
     ConformerSettings,
@@ -20,6 +14,15 @@ from cadd_descriptors.ani_utils import (
     seed_everything,
     select_top_n_by_ani,
 )
+from cadd_descriptors.surface.psa import (
+    boltzmann_averaged_psa,
+    boltzmann_weights_from_energies,
+    compute_3d_psa_for_conformer,
+    compute_3d_psa_for_conformers,
+)
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 

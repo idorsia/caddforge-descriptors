@@ -3,6 +3,8 @@
 import csv
 import json
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -28,6 +30,24 @@ from cadd_descriptors.potentials.cpu import molecular_neighbors
 from cadd_descriptors.surface.psa import SURFACE_METHOD, compute_3d_psa_for_conformer
 
 NATIVE = os.getenv("CADDFORGE_NATIVE_AIMNET2_TEST") == "1"
+
+
+def test_discovery_defers_neural_runtimes():
+    """The Host starts a fresh Python process for each catalog request."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from cadd_descriptors import setup_views
+assert setup_views.TOOLS
+assert not {"torch", "torchani", "aimnet", "ase"}.intersection(sys.modules)
+""",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        check=True,
+    )
 
 
 class Calculator:

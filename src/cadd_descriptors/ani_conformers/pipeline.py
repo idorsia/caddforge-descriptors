@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
 import logging
-from rdkit import Chem
-import torch
+from typing import TYPE_CHECKING, Any
 
-from cadd_descriptors.conformers.generation import extract_conformer_mol
+from rdkit import Chem
+
 from cadd_descriptors.ani_utils import (
     ConformerSettings,
     cluster_conformers,
@@ -16,6 +15,10 @@ from cadd_descriptors.ani_utils import (
     seed_everything,
     select_top_n_by_ani,
 )
+from cadd_descriptors.conformers.generation import extract_conformer_mol
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 

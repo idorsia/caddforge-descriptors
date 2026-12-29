@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import sys
 from importlib.metadata import version
+from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
 from rdkit import Chem
 
 from .base import EV_PER_HARTREE, Prediction, resolve_device, tensors
-from .cpu import needs_portable_neighbors, portable_calculator
+
+if TYPE_CHECKING:
+    import torch
 
 MODEL = "aimnet2-2025"
 MEMBER = "aimnet2-b973c-2025-d3_0"
@@ -33,7 +35,10 @@ class Aimnet2Potential:
         if sys.version_info < (3, 11):
             raise RuntimeError(INSTALL)
         try:
+            import torch
             from aimnet.calculators import AIMNet2Calculator
+
+            from .cpu import needs_portable_neighbors, portable_calculator
         except ImportError as exc:
             raise RuntimeError(f"{INSTALL}. {exc}") from exc
         self.device = resolve_device(device)
@@ -59,6 +64,8 @@ class Aimnet2Potential:
         }
 
     def score(self, mol: Chem.Mol, conf_ids: list[int]) -> Prediction:
+        import torch
+
         validate_chemistry(mol)
         if not conf_ids:
             raise ValueError("No conformers to score")

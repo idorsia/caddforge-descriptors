@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
-import torch
 from rdkit import Chem
+
+if TYPE_CHECKING:
+    import torch
 
 EV_PER_HARTREE = 27.211386245981
 KCAL_MOL_PER_HARTREE = 627.509474
@@ -26,12 +28,16 @@ class Potential(Protocol):
 
 
 def resolve_device(device: str | torch.device | None) -> torch.device:
+    import torch
+
     if device is None:
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(device)
 
 
 def tensors(mol: Chem.Mol, ids: list[int], device: torch.device):
+    import torch
+
     numbers = [atom.GetAtomicNum() for atom in mol.GetAtoms()]
     coords = np.stack([mol.GetConformer(int(cid)).GetPositions() for cid in ids])
     if not np.isfinite(coords).all():

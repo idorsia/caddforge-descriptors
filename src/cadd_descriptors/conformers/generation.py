@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import torch
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
@@ -12,6 +11,8 @@ from .settings import ConformerSettings
 
 def seed_everything(seed: int = 42) -> None:
     """Seed numpy and torch for deterministic runs."""
+    import torch
+
     np.random.seed(seed)
     torch.manual_seed(seed)
 

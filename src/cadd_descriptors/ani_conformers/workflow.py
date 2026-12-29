@@ -2,29 +2,31 @@
 
 from __future__ import annotations
 
-import json
 import csv
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from pydantic import Field, model_validator
-from rdkit import Chem
-import torch
-
 from caddforge.config import BaseConfig
 from caddforge.core.execution import default_run_directory
-from caddforge.core.reporting import reported_workflow, report_stage
-from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
+from caddforge.core.reporting import report_stage, reported_workflow
 from caddforge.core.result import Result
+from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.workflow import Workflow
+from pydantic import Field, model_validator
+from rdkit import Chem
 
 from cadd_descriptors.ani_utils import ConformerSettings, mol_from_smiles
-from cadd_descriptors.inputs import load_smiles_file, load_structure_file, records_from_smiles_list
+from cadd_descriptors.inputs import (
+    load_smiles_file,
+    load_structure_file,
+    records_from_smiles_list,
+)
 
 from .pipeline import extract_conformer_mol, pipeline_ranked_conformers
 
@@ -268,6 +270,8 @@ class AniConformersWorkflow(Workflow):
         error: Exception | None = None
 
         try:
+            import torch
+
             settings = self.config.to_conformer_settings()
             device = torch.device(self.config.device) if self.config.device else None
 

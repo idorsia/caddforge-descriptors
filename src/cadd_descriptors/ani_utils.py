@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
-import torch
 from rdkit import Chem
 
 from .conformers.clustering import cluster_conformers
@@ -17,6 +18,9 @@ from .conformers.generation import (
 from .conformers.ranking import select_top_n
 from .conformers.settings import ConformerSettings
 from .potentials.ani import AniPotential
+
+if TYPE_CHECKING:
+    import torch
 
 __all__ = [
     "ConformerSettings",
