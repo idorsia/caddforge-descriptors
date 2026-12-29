@@ -1,0 +1,1017 @@
+{
+  "settings": {
+    "num_confs": 24,
+    "rmsd_cluster_thresh": 0.1,
+    "max_mmff_iters": 200,
+    "top_n": 5,
+    "temperature": 298.15
+  },
+  "versions": {
+    "rdkit": "2026.9.3",
+    "ase": "3.30.0",
+    "aimnet": "0.2.6",
+    "torch": "2.15.0+cpu",
+    "torchani": "2.16.0"
+  },
+  "ani": {
+    "molecules": [
+      {
+        "source_record": 1,
+        "smiles": "CCO",
+        "name": null,
+        "boltzmann_avg_psa": 58.676355948259435,
+        "top_conf_ids": [
+          0
+        ],
+        "top_ani_energies_hartree": [
+          -154.98951721191406
+        ],
+        "top_psa": [
+          58.676355948259435
+        ],
+        "num_clusters": 1,
+        "num_representatives": 1
+      },
+      {
+        "source_record": 2,
+        "smiles": "CCN",
+        "name": null,
+        "boltzmann_avg_psa": 69.69883805250154,
+        "top_conf_ids": [
+          0
+        ],
+        "top_ani_energies_hartree": [
+          -135.1295928955078
+        ],
+        "top_psa": [
+          69.69883805250154
+        ],
+        "num_clusters": 1,
+        "num_representatives": 1
+      },
+      {
+        "source_record": 3,
+        "smiles": "CCCCCC",
+        "name": null,
+        "boltzmann_avg_psa": 0.0,
+        "top_conf_ids": [
+          1,
+          0,
+          11,
+          9,
+          3
+        ],
+        "top_ani_energies_hartree": [
+          -237.0181884765625,
+          -237.0181884765625,
+          -237.01783752441406,
+          -237.01783752441406,
+          -237.01783752441406
+        ],
+        "top_psa": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "num_clusters": 12,
+        "num_representatives": 12
+      },
+      {
+        "source_record": 4,
+        "smiles": "OCCCCO",
+        "name": null,
+        "boltzmann_avg_psa": 104.23317555143083,
+        "top_conf_ids": [
+          3,
+          7,
+          10,
+          14,
+          13
+        ],
+        "top_ani_energies_hartree": [
+          -308.7882385253906,
+          -308.7878723144531,
+          -308.78778076171875,
+          -308.7871398925781,
+          -308.78643798828125
+        ],
+        "top_psa": [
+          105.79094389573615,
+          101.16121748459912,
+          102.73314216864333,
+          104.7977413791456,
+          112.81033209327695
+        ],
+        "num_clusters": 15,
+        "num_representatives": 15
+      },
+      {
+        "source_record": 5,
+        "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+        "name": null,
+        "boltzmann_avg_psa": 126.59519763047774,
+        "top_conf_ids": [
+          2,
+          3,
+          0
+        ],
+        "top_ani_energies_hartree": [
+          -648.53125,
+          -648.53125,
+          -648.53125
+        ],
+        "top_psa": [
+          125.6263276273889,
+          127.09201207382652,
+          127.06725319021783
+        ],
+        "num_clusters": 3,
+        "num_representatives": 3
+      },
+      {
+        "source_record": 6,
+        "smiles": "O=C(O)c1ccccc1O",
+        "name": null,
+        "boltzmann_avg_psa": 126.32003006509797,
+        "top_conf_ids": [
+          0
+        ],
+        "top_ani_energies_hartree": [
+          -495.916259765625
+        ],
+        "top_psa": [
+          126.32003006509797
+        ],
+        "num_clusters": 1,
+        "num_representatives": 1
+      }
+    ],
+    "failures": [],
+    "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+    "temperature_kelvin": 298.15
+  },
+  "score_only": {
+    "molecules": [
+      {
+        "source_record": 1,
+        "name": null,
+        "smiles": "CCO",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -154.9712072900314
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          58.676355948259435
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 58.676355948259435
+      },
+      {
+        "source_record": 2,
+        "name": null,
+        "smiles": "CCN",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -135.10766172468607
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          69.69883805250154
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 69.69883805250154
+      },
+      {
+        "source_record": 3,
+        "name": null,
+        "smiles": "CCCCCC",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          1,
+          0,
+          4,
+          2,
+          5
+        ],
+        "top_aimnet2_energies_hartree": [
+          -236.9624825955698,
+          -236.96248248531356,
+          -236.96192026357997,
+          -236.9619202583396,
+          -236.96192018560717
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 12,
+        "num_representatives": 12,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "boltzmann_weights": [
+          0.2737046888223457,
+          0.27367272909466644,
+          0.15087862628122925,
+          0.15087778888475045,
+          0.1508661669170081
+        ],
+        "boltzmann_avg_psa": 0.0
+      },
+      {
+        "source_record": 4,
+        "name": null,
+        "smiles": "OCCCCO",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          13,
+          10,
+          7,
+          12,
+          3
+        ],
+        "top_aimnet2_energies_hartree": [
+          -308.7414220875235,
+          -308.7413735919957,
+          -308.7413052413247,
+          -308.7412993334685,
+          -308.74111137352
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 15,
+        "num_representatives": 15,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          112.81033209327695,
+          102.73314216864333,
+          101.16121748459912,
+          113.75476579833253,
+          105.79094389573615
+        ],
+        "boltzmann_weights": [
+          0.22567238523378766,
+          0.21437396759984703,
+          0.1994035791526932,
+          0.19815978695307385,
+          0.16239028106059833
+        ],
+        "boltzmann_avg_psa": 107.37443811945879
+      },
+      {
+        "source_record": 5,
+        "name": null,
+        "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          2,
+          3,
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -648.4137317589355,
+          -648.4137316840834,
+          -648.4137316405846
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 3,
+        "num_representatives": 3,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          125.6263276273889,
+          127.09201207382652,
+          127.06725319021783
+        ],
+        "boltzmann_weights": [
+          0.3333560696681575,
+          0.33332964326338543,
+          0.3333142870684571
+        ],
+        "boltzmann_avg_psa": 126.5951647777497
+      },
+      {
+        "source_record": 6,
+        "name": null,
+        "smiles": "O=C(O)c1ccccc1O",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -495.8341211975598
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          126.32003006509797
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 126.32003006509797
+      },
+      {
+        "source_record": 7,
+        "name": null,
+        "smiles": "CC[NH3+]",
+        "formal_charge": 1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -135.4780849616857
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          77.07571731684533
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 77.07571731684533
+      },
+      {
+        "source_record": 8,
+        "name": null,
+        "smiles": "CC(=O)[O-]",
+        "formal_charge": -1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -228.4233293599942
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          103.51946199247928
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 103.51946199247928
+      },
+      {
+        "source_record": 9,
+        "name": null,
+        "smiles": "[NH3+]CC(=O)[O-]",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          1,
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -284.28649885473646,
+          -284.2864988173245
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 2,
+        "num_representatives": 2,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          163.3489848049639,
+          164.2880756697965
+        ],
+        "boltzmann_weights": [
+          0.5000099058860524,
+          0.49999009411394757
+        ],
+        "boltzmann_avg_psa": 163.8185209348531
+      },
+      {
+        "source_record": 10,
+        "name": null,
+        "smiles": "Brc1ccccc1",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -2806.6159890055765
+        ],
+        "optimize_geometry": false,
+        "water_count": 0,
+        "optimization_steps": {},
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          0.0
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 0.0
+      }
+    ],
+    "failures": [],
+    "model_name": "aimnet2-2025",
+    "model_member": "aimnet2-b973c-2025-d3_0",
+    "portable_neighbors": true,
+    "aimnet_version": "0.2.6",
+    "device": "cpu",
+    "optimize_geometry": false,
+    "water_shell": false,
+    "water_count": 0,
+    "energy_scope": "isolated ligand without restraint energy",
+    "optimizer": null,
+    "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+    "temperature_kelvin": 298.15
+  },
+  "optimized": {
+    "molecules": [
+      {
+        "source_record": 1,
+        "name": null,
+        "smiles": "CCO",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -154.97236315930706
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 30
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          59.32818592712179
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 59.32818592712179
+      },
+      {
+        "source_record": 2,
+        "name": null,
+        "smiles": "CCN",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -135.10866575709264
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 27
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          69.91839254468604
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 69.91839254468604
+      },
+      {
+        "source_record": 3,
+        "name": null,
+        "smiles": "CCCCCC",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0,
+          1,
+          8,
+          5,
+          4
+        ],
+        "top_aimnet2_energies_hartree": [
+          -236.96390799744512,
+          -236.96390797517518,
+          -236.96295660655036,
+          -236.9629565634236,
+          -236.9629565481173
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "11": 20,
+          "10": 17,
+          "9": 20,
+          "8": 30,
+          "7": 17,
+          "6": 20,
+          "5": 30,
+          "4": 30,
+          "3": 20,
+          "2": 30,
+          "1": 16,
+          "0": 16
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 12,
+        "num_representatives": 12,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "boltzmann_weights": [
+          0.3230825118705637,
+          0.3230748915994988,
+          0.11795176116197999,
+          0.11794637369879162,
+          0.11794446166916592
+        ],
+        "boltzmann_avg_psa": 0.0
+      },
+      {
+        "source_record": 4,
+        "name": null,
+        "smiles": "OCCCCO",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          13,
+          3,
+          7,
+          6,
+          14
+        ],
+        "top_aimnet2_energies_hartree": [
+          -308.74377421538236,
+          -308.7437624184178,
+          -308.7433689622864,
+          -308.74329669065077,
+          -308.7432253621091
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "14": 36,
+          "13": 33,
+          "12": 28,
+          "11": 52,
+          "10": 28,
+          "9": 56,
+          "8": 64,
+          "7": 30,
+          "6": 39,
+          "5": 27,
+          "4": 57,
+          "3": 29,
+          "2": 48,
+          "1": 30,
+          "0": 33
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 15,
+        "num_representatives": 15,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          113.29427058472098,
+          107.61099840525337,
+          101.55362811527908,
+          113.61724221183735,
+          106.50909560847577
+        ],
+        "boltzmann_weights": [
+          0.2631004435391538,
+          0.25983362860518683,
+          0.17128458179118494,
+          0.1586629987437791,
+          0.14711834732069537
+        ],
+        "boltzmann_avg_psa": 108.85959423472134
+      },
+      {
+        "source_record": 5,
+        "name": null,
+        "smiles": "CC(=O)Oc1ccccc1C(=O)O",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          2,
+          3,
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -648.419633647145,
+          -648.4196335434152,
+          -648.4196335334087
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "2": 74,
+          "3": 74,
+          "0": 74
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 3,
+        "num_representatives": 3,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          121.27742132996369,
+          120.35284404508887,
+          120.15517427415557
+        ],
+        "boltzmann_weights": [
+          0.3333589251014872,
+          0.3333223037177585,
+          0.33331877118075426
+        ],
+        "boltzmann_avg_psa": 120.59517308980091
+      },
+      {
+        "source_record": 6,
+        "name": null,
+        "smiles": "O=C(O)c1ccccc1O",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -495.83737517549844
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 22
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          127.98097442972733
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 127.98097442972733
+      },
+      {
+        "source_record": 7,
+        "name": null,
+        "smiles": "CC[NH3+]",
+        "formal_charge": 1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -135.47944889575916
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 18
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          77.6969237883088
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 77.6969237883088
+      },
+      {
+        "source_record": 8,
+        "name": null,
+        "smiles": "CC(=O)[O-]",
+        "formal_charge": -1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -228.4242144312536
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 11
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          103.519295513393
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 103.519295513393
+      },
+      {
+        "source_record": 9,
+        "name": null,
+        "smiles": "[NH3+]CC(=O)[O-]",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0,
+          1
+        ],
+        "top_aimnet2_energies_hartree": [
+          -284.2947003661707,
+          -284.2947003650911
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "1": 18,
+          "0": 18
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 2,
+        "num_representatives": 2,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          161.56616046759427,
+          160.7984209351386
+        ],
+        "boltzmann_weights": [
+          0.5000002858471491,
+          0.49999971415285094
+        ],
+        "boltzmann_avg_psa": 161.1822909208226
+      },
+      {
+        "source_record": 10,
+        "name": null,
+        "smiles": "Brc1ccccc1",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -2806.616682579369
+        ],
+        "optimize_geometry": true,
+        "water_count": 0,
+        "optimization_steps": {
+          "0": 10
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          0.0
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 0.0
+      }
+    ],
+    "failures": [],
+    "model_name": "aimnet2-2025",
+    "model_member": "aimnet2-b973c-2025-d3_0",
+    "portable_neighbors": true,
+    "aimnet_version": "0.2.6",
+    "device": "cpu",
+    "optimize_geometry": true,
+    "water_shell": false,
+    "water_count": 0,
+    "energy_scope": "isolated ligand without restraint energy",
+    "optimizer": {
+      "algorithm": "ASE BFGS with polar X\u2013H restraints",
+      "max_steps": 200,
+      "fmax_ev_per_angstrom": 0.01,
+      "xh_extension_angstrom": 0.03,
+      "xh_spring_ev_per_angstrom2": 100.0,
+      "water_spring_ev_per_angstrom2": null
+    },
+    "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+    "temperature_kelvin": 298.15
+  },
+  "water_shell": {
+    "molecules": [
+      {
+        "source_record": 1,
+        "name": null,
+        "smiles": "CCO",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -154.97217329743194
+        ],
+        "optimize_geometry": true,
+        "water_count": 4,
+        "optimization_steps": {
+          "0": 119
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          59.89514489092939
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 59.89514489092939
+      },
+      {
+        "source_record": 2,
+        "name": null,
+        "smiles": "CC[NH3+]",
+        "formal_charge": 1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -135.47911472402254
+        ],
+        "optimize_geometry": true,
+        "water_count": 4,
+        "optimization_steps": {
+          "0": 133
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          77.65254844104535
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 77.65254844104535
+      },
+      {
+        "source_record": 3,
+        "name": null,
+        "smiles": "CC(=O)[O-]",
+        "formal_charge": -1,
+        "top_conf_ids": [
+          0
+        ],
+        "top_aimnet2_energies_hartree": [
+          -228.423837549756
+        ],
+        "optimize_geometry": true,
+        "water_count": 4,
+        "optimization_steps": {
+          "0": 231
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 1,
+        "num_representatives": 1,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          103.66383948993321
+        ],
+        "boltzmann_weights": [
+          1.0
+        ],
+        "boltzmann_avg_psa": 103.66383948993321
+      },
+      {
+        "source_record": 4,
+        "name": null,
+        "smiles": "[NH3+]CC(=O)[O-]",
+        "formal_charge": 0,
+        "top_conf_ids": [
+          0,
+          1
+        ],
+        "top_aimnet2_energies_hartree": [
+          -284.2935513418602,
+          -284.29336957987044
+        ],
+        "optimize_geometry": true,
+        "water_count": 4,
+        "optimization_steps": {
+          "1": 143,
+          "0": 98
+        },
+        "rejected_conformers": [],
+        "num_rejected": 0,
+        "num_clusters": 2,
+        "num_representatives": 2,
+        "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+        "top_psa": [
+          162.21528931366728,
+          161.8242043314821
+        ],
+        "boltzmann_weights": [
+          0.5479786173148387,
+          0.4520213826851614
+        ],
+        "boltzmann_avg_psa": 162.03851053927255
+      }
+    ],
+    "failures": [],
+    "model_name": "aimnet2-2025",
+    "model_member": "aimnet2-b973c-2025-d3_0",
+    "portable_neighbors": true,
+    "aimnet_version": "0.2.6",
+    "device": "cpu",
+    "optimize_geometry": true,
+    "water_shell": true,
+    "water_count": 4,
+    "energy_scope": "isolated ligand without restraint energy",
+    "optimizer": {
+      "algorithm": "ASE BFGS with polar X\u2013H restraints",
+      "max_steps": 400,
+      "fmax_ev_per_angstrom": 0.01,
+      "xh_extension_angstrom": 0.03,
+      "xh_spring_ev_per_angstrom2": 100.0,
+      "water_spring_ev_per_angstrom2": 0.5
+    },
+    "surface_method": "RDKit van der Waals radii, FreeSASA Lee\u2013Richards, 1.4 \u00c5 probe, N/O/P/S and attached hydrogens",
+    "temperature_kelvin": 298.15
+  }
+}
