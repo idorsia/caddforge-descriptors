@@ -12,6 +12,9 @@ from caddforge.core import (
     ToolPlugin,
 )
 
+from .aimnet2_psa.workflow import Aimnet2PsaConfig, Aimnet2PsaWorkflow
+from .aimnet2_conformers.workflow import Aimnet2ConformersConfig, Aimnet2ConformersWorkflow
+from .aimnet2_single_point.workflow import Aimnet2SinglePointConfig, Aimnet2SinglePointWorkflow
 from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
@@ -59,6 +62,43 @@ class AniConformersTool(ToolPlugin):
         OutputPort("results_json", ArtifactKind.FILE, "results_json"),
         OutputPort("ranked_conformers_sdf", ArtifactKind.MOLECULE_COLLECTION, "ranked_conformers_sdf"),
         OutputPort("ranked_conformers_csv", ArtifactKind.TABULAR_SCORES, "ranked_conformers_csv"),
+    )
+
+
+class Aimnet2PsaTool(ToolPlugin):
+    """AIMNet2-2025 Boltzmann-weighted 3D PSA."""
+
+    section = "descriptors"
+    name = "aimnet2-psa"
+    config_cls = Aimnet2PsaConfig
+    workflow_cls = Aimnet2PsaWorkflow
+    input_ports = AniPsaTool.input_ports
+    output_ports = AniPsaTool.output_ports
+
+
+class Aimnet2ConformersTool(ToolPlugin):
+    """Regenerate conformers and rank with AIMNet2-2025."""
+
+    section = "descriptors"
+    name = "aimnet2-conformers"
+    config_cls = Aimnet2ConformersConfig
+    workflow_cls = Aimnet2ConformersWorkflow
+    input_ports = AniConformersTool.input_ports
+    output_ports = AniConformersTool.output_ports
+
+
+class Aimnet2SinglePointTool(ToolPlugin):
+    """Predict energies and partial charges for supplied 3D SDF geometries."""
+
+    section = "descriptors"
+    name = "aimnet2-single-point"
+    config_cls = Aimnet2SinglePointConfig
+    workflow_cls = Aimnet2SinglePointWorkflow
+    input_ports = (InputPort("structure_file", ArtifactKind.MOLECULE_COLLECTION, "structure_file"),)
+    output_ports = (
+        OutputPort("results_json", ArtifactKind.FILE, "results_json"),
+        OutputPort("energies_csv", ArtifactKind.TABULAR_SCORES, "energies_csv"),
+        OutputPort("atomic_charges_csv", ArtifactKind.TABULAR_SCORES, "atomic_charges_csv"),
     )
 
 
@@ -176,6 +216,9 @@ class DimorphiteTool(ToolPlugin):
 if find_spec("caddforge.host") is not None:
     from .profiles import configure
 
+    configure(Aimnet2PsaTool, ("aimnet", "torch"))
+    configure(Aimnet2ConformersTool, ("aimnet", "torch"))
+    configure(Aimnet2SinglePointTool, ("aimnet", "torch"))
     configure(AniPsaTool, ("torchani", "torch"))
     configure(AniConformersTool, ("torchani", "torch"))
     configure(ClusterMoleculesTool, ("scikit-learn", "pandas"))

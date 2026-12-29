@@ -24,6 +24,7 @@ from caddforge.core.workflow import Workflow
 
 from cadd_descriptors.inputs import load_smiles_file, records_from_smiles_list
 
+from ..surface.psa import SURFACE_METHOD
 from .pipeline import ConformerSettings, pipeline_boltzmann_3d_psa
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ class AniPsaWorkflow(Workflow):
             run_directory=run_dir,
             metadata={
                 "input_source": self.config.input_source(),
+                "surface_method": SURFACE_METHOD,
                 "model_name": self.config.model_name,
                 "section": self.section,
             },
@@ -210,6 +212,7 @@ class AniPsaWorkflow(Workflow):
             "top_conf_ids",
             "top_ani_energies_hartree",
             "top_psa",
+            "surface_method",
         ]
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -228,6 +231,7 @@ class AniPsaWorkflow(Workflow):
                             str(val) for val in entry["top_ani_energies_hartree"]
                         ),
                         "top_psa": ";".join(str(val) for val in entry["top_psa"]),
+                        "surface_method": SURFACE_METHOD,
                     }
                 )
 
@@ -294,7 +298,7 @@ class AniPsaWorkflow(Workflow):
 
             results_payload = {
                 "molecules": molecule_results, "failures": failures,
-                "surface_method": "Legacy rdFreeSASA.classifyAtoms radii (unclassified ligand atoms can have zero radius)",
+                "surface_method": SURFACE_METHOD,
                 "temperature_kelvin": self.config.temperature,
             }
             payload = json.dumps(results_payload, indent=2)

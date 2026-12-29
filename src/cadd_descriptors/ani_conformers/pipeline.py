@@ -7,6 +7,7 @@ import logging
 from rdkit import Chem
 import torch
 
+from cadd_descriptors.conformers.generation import extract_conformer_mol
 from cadd_descriptors.ani_utils import (
     ConformerSettings,
     cluster_conformers,
@@ -22,15 +23,6 @@ __all__ = [
     "extract_conformer_mol",
     "pipeline_ranked_conformers",
 ]
-
-
-def extract_conformer_mol(mol: Chem.Mol, conf_id: int) -> Chem.Mol:
-    """Create a molecule copy containing only the specified conformer."""
-    mol_copy = Chem.Mol(mol)
-    mol_copy.RemoveAllConformers()
-    conf = Chem.Conformer(mol.GetConformer(conf_id))
-    mol_copy.AddConformer(conf, assignId=True)
-    return mol_copy
 
 
 def pipeline_ranked_conformers(

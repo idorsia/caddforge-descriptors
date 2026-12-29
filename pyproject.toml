@@ -19,7 +19,7 @@ dependencies = [
   "scikit-learn-extra>=0.3",
   "hdbscan>=0.8.33",
 ]
-version = "0.15.0"
+version = "0.16.0"
 authors = [
   { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
   { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
@@ -27,6 +27,9 @@ authors = [
 license = { text = "MIT" }
 
 [project.entry-points."caddforge.tools"]
+descriptors-aimnet2-psa = "cadd_descriptors.tool:Aimnet2PsaTool"
+descriptors-aimnet2-conformers = "cadd_descriptors.tool:Aimnet2ConformersTool"
+descriptors-aimnet2-single-point = "cadd_descriptors.tool:Aimnet2SinglePointTool"
 descriptors-ani-psa = "cadd_descriptors.tool:AniPsaTool"
 descriptors-ani-conformers = "cadd_descriptors.tool:AniConformersTool"
 descriptors-cluster-molecules = "cadd_descriptors.tool:ClusterMoleculesTool"
@@ -44,3 +47,8 @@ descriptors-gui = "cadd_descriptors.gui_extension:DescriptorsGuiExtension"
 
 [project.optional-dependencies]
 gui = ["caddforge-gui>=0.12.0"]
+aimnet2 = [
+  "aimnet[ase]==0.2.6; python_version >= '3.11'",
+  "torch>=2.10; python_version >= '3.11'",
+]
+benchmark = ["scipy>=1.10"]

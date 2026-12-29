@@ -4,6 +4,8 @@
   ],
   "tests": [
     "tests/test_placeholder_descriptors.py",
+    "tests/test_aimnet2.py",
+    "tests/test_conformer_geometry.py",
     "tests/test_host_profiles.py",
     "tests/test_cluster_molecules_workflow.py",
     "tests/test_dimorphite_workflow.py",
