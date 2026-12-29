@@ -2,7 +2,11 @@
 from importlib import import_module
 from typing import Any
 
-__all__ = ['AniPsaConfig',
+__all__ = ['AdmetAIConfig',
+ 'AdmetAIWorkflow',
+ 'AdmetPredictor',
+ 'AdmetAITool',
+ 'AniPsaConfig',
  'AniPsaWorkflow',
  'AniConformersConfig',
  'AniConformersWorkflow',
@@ -33,7 +37,11 @@ __all__ = ['AniPsaConfig',
  'seed_everything',
  'select_top_n_by_ani']
 
-_EXPORTS = {'AniConformersConfig': ('ani_conformers', 'AniConformersConfig'),
+_EXPORTS = {'AdmetAIConfig': ('admet_ai', 'AdmetAIConfig'),
+ 'AdmetAIWorkflow': ('admet_ai', 'AdmetAIWorkflow'),
+ 'AdmetPredictor': ('admet_ai', 'AdmetPredictor'),
+ 'AdmetAITool': ('tool', 'AdmetAITool'),
+ 'AniConformersConfig': ('ani_conformers', 'AniConformersConfig'),
  'AniConformersWorkflow': ('ani_conformers', 'AniConformersWorkflow'),
  'boltzmann_averaged_psa': ('ani_psa.pipeline', 'boltzmann_averaged_psa'),
  'boltzmann_weights_from_energies': ('ani_psa.pipeline',

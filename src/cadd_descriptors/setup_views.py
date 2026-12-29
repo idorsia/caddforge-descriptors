@@ -78,7 +78,36 @@ def descriptor(
 
 
 ANI = ("num_confs", "top_n", "rmsd_cluster_thresh", "max_mmff_iters", "device")
+
+
+def admet_analysis(job, result):
+    from .admet_ai.predictor import IDENTITY, PROPERTIES
+    columns = [dict(key=k, label=k.replace("_", " ").title(),
+                    type="number" if k == "source_record" else "string") for k in IDENTITY]
+    for key in result.extra["columns"] if result else ():
+        prop = PROPERTIES[key]
+        columns.append(dict(key=key, label=prop["name"], type="number",
+                            unit=prop["units"] if prop["units"] != "-" else None))
+    return dict(kind="table", columns=columns, metrics=result.metrics if result else {},
+                table_path=result.paths.get("predictions_csv") if result else None)
+
+
 TOOLS = (
+    GuiToolSpec(
+        tool_id="descriptors/admet-ai", title="ADMET-AI", category="Molecular descriptors",
+        description="Predict 41 ADMET endpoints locally with ADMET-AI v2.0.1.",
+        backends=("local",),
+        input_choices=(GuiInputChoiceSpec("seeds", "Molecules", (
+            GuiFieldGroup("One SMILES", ("smiles",), step="inputs"),
+            GuiFieldGroup("SMILES list", ("smiles_list",), step="inputs"),
+            GuiFieldGroup("SMILES file", ("smiles_file", "smiles_column", "id_column"), step="inputs"),
+            GuiFieldGroup("SDF", ("structure_file",), step="inputs"),
+        )),),
+        groups=(GuiFieldGroup("Prediction", ("include_physchem", "batch_size", "device", "ignore_failed_inputs")),),
+        fixed_fields={"predictions_filename": "predictions.csv", "summary_filename": "summary.json"},
+        results=(GuiResultView("metrics"), GuiResultView("table", "Predictions", "predictions_csv")),
+        analysis_adapter=admet_analysis,
+    ),
     descriptor(
         AniPsaTool,
         "ANI polar surface area",

@@ -27,6 +27,8 @@ MANY = Cardinality(1, None)
 ROWS = Cardinality(0, None)
 SOURCE = Column("source_record", "one-based source record")
 TABLES = {
+    "predictions_csv": (SOURCE, Column("id", "input identifier"), Column("smiles", "input SMILES"),
+                        Column("status", "status"), Column("error", "diagnostic")),
     "results_csv": (
         SOURCE,
         Column(
@@ -107,6 +109,11 @@ def inspect(
         return Item(format="smiles", records=(identifier,))
     fmt = value.suffix.lower().lstrip(".")
     column = settings.get("smiles_column", "smiles")
+    if tool.name == "admet-ai":
+        from caddforge.core.compression import logical_suffix
+        config = tool.config_cls(**{name: value}, smiles_column=column, id_column=settings.get("id_column"))
+        return Item(format=logical_suffix(value).lstrip("."),
+                    records=tuple(str(r["source_record"]) for r in config.input_records()))
     if name == "molecules":
         workflow = tool.workflow_cls(
             tool.config_cls(input_path=value, smiles_column=column)
@@ -202,13 +209,21 @@ def configure(tool: type, packages: tuple[str, ...]) -> None:
         Requirement(kind="package", name=package, remedy=f"Install {package}")
         for package in ("rdkit", *packages)
     )
+    planning = dependencies
+    if "chemprop" in packages:
+        from .admet_ai.predictor import INSTALL
+        planning = (dependencies[0],)
+        dependencies = (Requirement(kind="python", name="Python", versions=">=3.11", remedy=INSTALL),
+                        *(Requirement(kind="package", name=name, versions=spec, remedy=INSTALL)
+                          for name, spec in (("rdkit", ">=2025.9.5"), ("chemprop", "==2.2.2"),
+                                             ("torch", ">=2.8,<3"), ("lightning", ">=2.6.1,<3"))))
     tool.host_spec = HostSpec(
         editable=tuple(
             key
             for key in tool.config_cls.model_fields
             if key not in excluded and not key.endswith("_filename")
         ),
-        requirements=Requirements(planning=dependencies, local=dependencies),
+        requirements=Requirements(planning=planning, local=dependencies),
         setup=Capabilities(optional=("workbench.v1",)),
         execution=Capabilities(),
         results=Capabilities(),

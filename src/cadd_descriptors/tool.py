@@ -12,6 +12,7 @@ from caddforge.core import (
     ToolPlugin,
 )
 
+from .admet_ai import AdmetAIConfig, AdmetAIWorkflow
 from .ani_conformers.workflow import AniConformersConfig, AniConformersWorkflow
 from .ani_psa.workflow import AniPsaConfig, AniPsaWorkflow
 from .cluster_molecules.workflow import ClusterMoleculesConfig, ClusterMoleculesWorkflow
@@ -21,6 +22,24 @@ from .dimorphite import distribution as dimorphite_distribution
 from .dimorphite.workflow import DimorphiteConfig, DimorphiteWorkflow
 from .phesa.workflow import PhesaConfig, PhesaWorkflow
 from .phesa.distribution import prepare as prepare_phesa_chunks, collect as collect_phesa_chunks, verify as verify_phesa_chunks
+
+
+class AdmetAITool(ToolPlugin):
+    """Predict molecular ADMET properties with local Chemprop ensembles."""
+    section = "descriptors"
+    name = "admet-ai"
+    config_cls = AdmetAIConfig
+    workflow_cls = AdmetAIWorkflow
+    input_ports = (
+        InputPort("smiles_file", ArtifactKind.FILE, "smiles_file", required=False,
+                  compression=InputCompressionPolicy.NATIVE),
+        InputPort("structure_file", ArtifactKind.MOLECULE_COLLECTION, "structure_file",
+                  required=False, compression=InputCompressionPolicy.NATIVE),
+    )
+    output_ports = (
+        OutputPort("predictions", ArtifactKind.TABULAR_SCORES, "predictions_csv"),
+        OutputPort("summary", ArtifactKind.FILE, "summary_json"),
+    )
 
 
 class AniPsaTool(ToolPlugin):
@@ -176,6 +195,7 @@ class DimorphiteTool(ToolPlugin):
 if find_spec("caddforge.host") is not None:
     from .profiles import configure
 
+    configure(AdmetAITool, ("chemprop", "torch", "lightning"))
     configure(AniPsaTool, ("torchani", "torch"))
     configure(AniConformersTool, ("torchani", "torch"))
     configure(ClusterMoleculesTool, ("scikit-learn", "pandas"))

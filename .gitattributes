@@ -1,0 +1,5 @@
+# ADMET-AI resource digests cover the exact imported bytes.
+src/cadd_descriptors/admet_ai/models/**/*.pt binary
+src/cadd_descriptors/admet_ai/admet.csv -text
+src/cadd_descriptors/admet_ai/LICENSE.txt -text
+src/cadd_descriptors/admet_ai/physchem.py -text
