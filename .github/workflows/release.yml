@@ -87,12 +87,39 @@ jobs:
           python -c 'import caddforge.host.conformance, caddforge_gui.workbench'
           python -m pip check
           python scripts/run_ci_tests.py
+  native-potentials:
+    name: ANI and AIMNet2-2025 CPU integration
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      CADDFORGE_NATIVE_AIMNET2_TEST: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: distributions
+          path: dist
+      - name: Exercise installed wheels with real weights
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.10.0+cpu'
+          python -m pip install "$(echo dist/*.whl)[aimnet2]" pytest
+          python -m pip check
+          aimnet download aimnet2-2025
+          cp tests/test_ani_*smoke.py tests/test_aimnet2.py tests/test_conformer_geometry.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          python -m pytest -q test_ani_*smoke.py test_aimnet2.py test_conformer_geometry.py
   publish:
     name: Publish to PyPI
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs:
       - build
       - test
+      - native-potentials
     runs-on: ubuntu-24.04
     environment:
       name: pypi

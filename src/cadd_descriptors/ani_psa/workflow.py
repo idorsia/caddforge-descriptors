@@ -10,20 +10,19 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import torch
-from pydantic import Field, model_validator
-
 from caddforge.config import BaseConfig
 from caddforge.core.execution import default_run_directory
-from caddforge.core.reporting import reported_workflow, report_stage
-from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
+from caddforge.core.reporting import report_stage, reported_workflow
 from caddforge.core.result import Result
+from caddforge.core.runtime_context import RuntimeContext
 from caddforge.core.workflow import Workflow
+from pydantic import Field, model_validator
 
 from cadd_descriptors.inputs import load_smiles_file, records_from_smiles_list
 
+from ..surface.psa import SURFACE_METHOD
 from .pipeline import ConformerSettings, pipeline_boltzmann_3d_psa
 
 logger = logging.getLogger(__name__)
@@ -169,6 +168,7 @@ class AniPsaWorkflow(Workflow):
             run_directory=run_dir,
             metadata={
                 "input_source": self.config.input_source(),
+                "surface_method": SURFACE_METHOD,
                 "model_name": self.config.model_name,
                 "section": self.section,
             },
@@ -210,6 +210,7 @@ class AniPsaWorkflow(Workflow):
             "top_conf_ids",
             "top_ani_energies_hartree",
             "top_psa",
+            "surface_method",
         ]
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -228,6 +229,7 @@ class AniPsaWorkflow(Workflow):
                             str(val) for val in entry["top_ani_energies_hartree"]
                         ),
                         "top_psa": ";".join(str(val) for val in entry["top_psa"]),
+                        "surface_method": SURFACE_METHOD,
                     }
                 )
 
@@ -264,6 +266,8 @@ class AniPsaWorkflow(Workflow):
         error: Exception | None = None
 
         try:
+            import torch
+
             settings = self.config.to_conformer_settings()
             device = torch.device(self.config.device) if self.config.device else None
 
@@ -294,7 +298,7 @@ class AniPsaWorkflow(Workflow):
 
             results_payload = {
                 "molecules": molecule_results, "failures": failures,
-                "surface_method": "Legacy rdFreeSASA.classifyAtoms radii (unclassified ligand atoms can have zero radius)",
+                "surface_method": SURFACE_METHOD,
                 "temperature_kelvin": self.config.temperature,
             }
             payload = json.dumps(results_payload, indent=2)

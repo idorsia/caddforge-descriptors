@@ -9,11 +9,171 @@ the former `caddforge` core distribution before installing renamed core and upda
 `caddforge-descriptors` provides descriptor and clustering workflows as plugins for the CADDForge framework.
 
 ## Implemented Tools
+- [`aimnet2-single-point`](#aimnet2-single-point)
+- [`aimnet2-conformers`](#aimnet2-conformers)
+- [`aimnet2-psa`](#aimnet2-psa)
 - [`ani-psa`](#tool-ani-psa)
 - [`ani-conformers`](#tool-ani-conformers)
 - [`cluster-molecules`](#tool-cluster-molecules)
 - [`dimorphite`](#tool-dimorphite)
 - [`phesa`](#tool-phesa)
+
+## AIMNet2-2025 runtime
+
+The AIMNet2 extra installs AIMNet 0.2.6, PyTorch 2.10+ and ASE for Python 3.11+.
+ANI workflows remain available on Python 3.10.
+
+```bash
+python -m pip install "caddforge-descriptors[aimnet2]"
+aimnet download aimnet2-2025
+```
+
+The full bundle includes the runtime on supported Python versions. Set `AIMNET_CACHE_DIR`
+before downloading and point offline workers to that same cache. Otherwise the first
+calculation downloads weights. Discovery and configuration need no model download.
+The [AIMNet2-2025 model](https://isayevlab.github.io/aimnetcentral/models/aimnet2_2025/)
+uses B97-3c member `aimnet2-b973c-2025-d3_0`. Each run records the model, package
+version, device and formal charge. Supported closed-shell molecules contain H, B, C,
+N, O, F, Si, P, S, Cl, As, Se, Br or I. Choose protonation upstream. The net charge
+comes from the supplied molecular graph. Use `device: cpu` (default), `cuda`,
+`cuda:0` or `null` for automatic selection.
+
+Each tool writes `results/results.json` and `results/result_record.json` alongside
+its tables. Successful records retain one-based input positions even if other
+molecules fail. Any record failure marks the job failed. Compare relative energies
+only within a molecule at a fixed charge and model.
+
+## `aimnet2-single-point`
+
+Score existing 3D structures without changing atom order, coordinates or protonation.
+Use one geometry per SD record with all hydrogens present as atoms. No MMFF parameters
+are needed. The tool writes `energies.csv` (eV, Hartree and kcal/mol) and
+`atomic_charges.csv` (elementary charges, one-based input atom index), joined
+by `source_record`. The charge sum must agree with formal charge within 0.001 e.
+
+```bash
+caddforge run descriptors aimnet2-single-point --config descriptors-aimnet2-single-point.yaml
+```
+
+```yaml
+structure_file: molecules.sdf
+device: cpu
+```
+
+## `aimnet2-conformers`
+
+Choose exactly one of `smiles`, `smiles_list`, `smiles_file` or `structure_file` (SDF).
+The workflow regenerates coordinates, including for SDF inputs. It generates ETKDGv3
+conformers, minimizes with MMFF94s, clusters by RMSD and ranks cluster representatives
+by isolated-ligand AIMNet2 energy after geometry optimization. The defaults generate
+up to 500 conformers and keep up to 50. Each input must be connected and have MMFF
+parameters.
+
+### Geometry settings for both AIMNet2 workflows
+
+| `optimize_geometry` | `water_shell` | Geometry used for ranking and PSA |
+| --- | --- | --- |
+| `true` | `false` | Default. AIMNet2 optimization in vacuum |
+| `true` | `true` | Experimental. AIMNet2 optimization with four temporary water molecules |
+| `false` | `false` | MMFF94s geometry with AIMNet2 single-point scoring |
+
+Set `optimize_geometry: false` to skip AIMNet2 optimization. Enabling
+`water_shell` requires optimization. Both controls are available in the GUI and
+Host. Neither applies to `aimnet2-single-point`.
+
+Each MMFF94s cluster representative is optimized before the top-N selection.
+ASE BFGS targets a maximum force of 0.01 eV/Å including restraints. The limit
+is 200 steps in vacuum and 400 with waters. A spring of 100 eV/Å² opposes
+stretching a heteroatom–hydrogen bond beyond its starting length plus 0.03 Å.
+The workflow preserves the input formal charges and hydrogen counts and
+checks the original hydrogen attachments, covalent contacts, bond lengths and
+specified stereochemistry. These geometry checks are heuristics. Select the
+intended protonation state before running the tool.
+
+A failed or unconverged representative is excluded. Check the run metrics
+`conformers_optimized` and `conformers_rejected`, then inspect `optimization_steps`
+and `rejected_conformers` in the molecule's JSON record. If all fail, the record
+fails with the rejection reason. Optimized geometries that coincide within
+0.05 Å aligned all-atom RMSD (or a smaller requested clustering threshold)
+contribute once, keeping the lowest-energy representative. Conformer IDs refer to
+the initial MMFF ensemble.
+
+With `water_shell: true`, the workflow places four waters deterministically,
+prioritizing exposed charged and hydrogen-bonding sites and filling remaining
+positions on the ligand surface. A 0.5 eV/Å² spring holds each water atom near
+its starting position while the entire cluster relaxes. A water oxygen more than
+5 Å from its original ligand site fails the check. Hydrogen attachments and
+connectivity are checked before stripping the waters.
+
+The exported coordinates, MMFF energies, AIMNet2 energies, ranking and PSA all
+use the ligand alone. The scores exclude restraint energies. This small cluster
+samples one local water arrangement. It cannot predict bulk hydration free energies
+or solution-state populations. Optimization can cost substantially more than scoring.
+
+Use `ranked_conformers.csv` and `ranked_conformers.sdf` together via `sdf_record`.
+Each conformer includes a within-molecule rank, AIMNet2 energies in Hartree and
+kcal/mol, relative energy in kcal/mol, formal charge and MMFF energy evaluated
+at the final ligand geometry. The CSV and SDF report `optimize_geometry`,
+`optimization_steps` and `water_count`.
+
+```bash
+caddforge run descriptors aimnet2-conformers --config descriptors-aimnet2-conformers.yaml
+```
+
+```yaml
+smiles: "OCCCCO"
+num_confs: 50
+top_n: 5
+rmsd_cluster_thresh: 0.5
+max_mmff_iters: 200
+optimize_geometry: true
+water_shell: false
+output_sdf_name: ranked_conformers.sdf
+device: cpu
+```
+
+## `aimnet2-psa`
+
+Choose one SMILES, a list or a SMILES file. File inputs support named SMILES and
+CSV/TSV with a configurable `smiles_column`. The conformer settings and MMFF
+requirements match `aimnet2-conformers`. The workflow calculates polar surface area
+on the top representatives, sums contributions from N, O, P, S and their attached
+hydrogens, and weights by relative AIMNet2 energies at the selected temperature.
+
+Inspect `results.csv` for `boltzmann_avg_psa` in Å², conformer IDs, individual areas,
+energies in Hartree and normalized weights. Both PSA tools use only the corrected
+surface definition below. The CSV and JSON results record `surface_method`.
+
+```bash
+caddforge run descriptors aimnet2-psa --config descriptors-aimnet2-psa.yaml
+```
+
+```yaml
+smiles_list: ["OCCCCO", "CC[NH3+]"]
+num_confs: 50
+top_n: 5
+rmsd_cluster_thresh: 0.5
+max_mmff_iters: 200
+optimize_geometry: true
+water_shell: false
+temperature: 298.15
+device: cpu
+```
+
+### Python and benchmarks
+
+```python
+from cadd_descriptors import Aimnet2PsaConfig, Aimnet2PsaWorkflow
+
+worker = Aimnet2PsaWorkflow(Aimnet2PsaConfig.from_smiles("OCCCCO", num_confs=24))
+result = worker.run(worker.prepare_job())
+print(result.metrics)
+```
+
+To compare the corrected ANI2x and AIMNet2 workflows, install `.[aimnet2]` from
+the checkout and run `python benchmarks/current_psa.py --output report.json`.
+The [benchmark notes](benchmarks/README.md) include the CPU results, limitations
+and the original unrestrained comparison.
 
 ## Tool: `ani-psa`
 
@@ -23,6 +183,17 @@ The `ani-psa` tool computes ANI-weighted 3D polar surface area values from one m
 - generates conformers with RDKit, optimizes them with MMFF, clusters them, and re-ranks them with TorchANI
 - computes 3D PSA on the selected conformers and reports the Boltzmann-weighted average
 - writes standardized CADDForge outputs plus per-molecule JSON/CSV summaries
+
+### Corrected 3D PSA in descriptors 0.16.0
+
+ANI and AIMNet2 both use positive RDKit van der Waals radii for **every** ligand
+atom. FreeSASA uses Lee–Richards with a 1.4 Å probe. Only N, O, P, S and their
+attached hydrogens contribute to the polar sum, while all atoms shield the
+surface. An absent or nonpositive radius fails the record.
+
+Earlier ANI results could use zero radii for unclassified ligand atoms. Recompute
+older values before pooling data, applying cutoffs or training models. The
+`boltzmann_avg_psa` column remains in Å². ANI still scores MMFF94s geometries.
 
 ### External dependencies
 No external command-line tools are required beyond the Python environment.
@@ -759,12 +930,11 @@ The installed Host tests use the frozen client. Set
 `CADDFORGE_NATIVE_ANI_TEST=1` with cached weights for real CPU calculations.
 
 For density-based clustering, label -1 denotes noise. Those rows have no
-representative and are excluded from the cluster count. For reproducibility,
-ANI PSA retains the legacy RDKit FreeSASA atom classification. Unclassified
-ligand atoms can receive zero radii, leaving only the solvent probe contribution.
-Interpret this as a legacy descriptor, unsuitable for comparison with a surface
-calculated using explicit ligand van der Waals radii. Relative energies are
-now calculated in double precision before converting Hartree to kJ/mol.
+representative and are excluded from the cluster count.
+
+For ANI PSA, relative energies are calculated in double precision before
+converting Hartree to kJ/mol. Use the CSV or JSON surface definition to
+distinguish corrected values from historical results.
 
 For Dimorphite, join the CSV `input_id` to the exact reviewed record ID
 (including failures). The one-based `input_index` can have gaps for skipped

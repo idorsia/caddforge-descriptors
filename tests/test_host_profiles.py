@@ -150,7 +150,7 @@ def test_host_ani(client, name):
 def test_gui_profiles(tmp_path):
     pytest.importorskip("caddforge_gui")
     from caddforge.gui import discover_gui_extensions
-    from caddforge_gui.workbench import Workbench, GuiConfig
+    from caddforge_gui.workbench import GuiConfig, Workbench
 
     wb = Workbench(
         GuiConfig(runs_root=tmp_path, registry_path=tmp_path / "jobs.sqlite"),
@@ -158,13 +158,55 @@ def test_gui_profiles(tmp_path):
     )
     path = tmp_path / "mols.csv"
     path.write_text("smiles\nCCO\nCCN\n")
-    for name in ("ani-psa", "ani-conformers", "dimorphite", "cluster-molecules"):
+    for name in ("aimnet2-psa", "aimnet2-conformers", "ani-psa", "ani-conformers", "dimorphite", "cluster-molecules"):
         assert list(wb.descriptor("descriptors", name)["backends"]) == ["local"]
         key = "input_path" if name == "cluster-molecules" else "smiles_file"
         cfg, errors = wb.validate("descriptors", name, {key: path})
         assert cfg and not errors, errors
 
+    single, _, _ = wb.resolve("descriptors", "aimnet2-single-point")
+    assert [view.path_key for view in single.results[1:]] == ["energies_csv", "atomic_charges_csv"]
+    psa, _, _ = wb.resolve("descriptors", "aimnet2-psa")
+    assert "top_aimnet2_energies_hartree" in {c.key for c in psa.results[1].columns}
+    for name in ("aimnet2-psa", "aimnet2-conformers"):
+        spec, _, _ = wb.resolve("descriptors", name)
+        assert {"optimize_geometry", "water_shell"} <= {key for group in spec.groups for key in group.fields}
+        _, errors = wb.validate("descriptors", name, {"smiles": "CCO", "water_shell": True})
+        assert not errors
     descriptor, _, _ = wb.resolve("descriptors", "ani-psa")
     columns = {c.key: c for c in descriptor.results[1].columns}
     assert columns["boltzmann_avg_psa"].unit == columns["top_psa"].unit == "Å²"
     assert columns["top_psa"].type == "string"
+
+
+def test_aimnet2_installed_contracts(tmp_path):
+    from caddforge.host.catalog import catalog
+
+    tools = {t["id"]: t for t in catalog(root=tmp_path)["tools"]}
+    expected = {
+        "aimnet2-psa": {"results_json", "results_csv"},
+        "aimnet2-conformers": {"results_json", "ranked_conformers_csv", "ranked_conformers_sdf"},
+        "aimnet2-single-point": {"results_json", "energies_csv", "atomic_charges_csv"},
+    }
+    for name, keys in expected.items():
+        tool = tools["descriptors/" + name]
+        assert not tool["issues"]
+        assert tool["defaults"]["model_name"] == "aimnet2-2025"
+        assert "model_name" not in tool["spec"]["editable"]
+        assert {p["result_path_key"] for p in tool["outputs"]} == keys
+        assert all(p["semantics"] for p in tool["outputs"])
+        requirements = tool["spec"]["requirements"]
+        assert {r["name"] for r in requirements["local"]} >= {"aimnet", "torch", "Python"}
+        assert "aimnet" not in {r["name"] for r in requirements["planning"]}
+        if name != "aimnet2-single-point":
+            assert tool["defaults"]["optimize_geometry"] is True
+            assert tool["defaults"]["water_shell"] is False
+            assert {"optimize_geometry", "water_shell"} <= set(tool["spec"]["editable"])
+            assert "ase" in {r["name"] for r in requirements["local"]}
+        else:
+            assert {"optimize_geometry", "water_shell"}.isdisjoint(tool["defaults"])
+    single = tools["descriptors/aimnet2-single-point"]
+    assert [p["name"] for p in single["inputs"]] == ["structure_file"]
+    ranked = tools["descriptors/aimnet2-conformers"]
+    table = next(p for p in ranked["outputs"] if p["result_path_key"] == "ranked_conformers_csv")
+    assert "aimnet2_energy_hartree" in {c["name"] for c in table["semantics"]["columns"]}

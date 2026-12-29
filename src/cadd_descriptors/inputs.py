@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from io import BytesIO
 from pathlib import Path
 from typing import Iterable
 
@@ -13,6 +14,7 @@ __all__ = [
     "records_from_smiles_list",
     "normalize_smiles_records",
     "load_structure_file",
+    "read_sdf_records",
 ]
 
 
@@ -88,6 +90,41 @@ def normalize_smiles_records(
         name_val = record.get("name").strip() if record.get("name") else None
         normalized.append({**record, "smiles": smiles_val, "name": name_val})
     return normalized
+
+
+def read_sdf_records(path: Path) -> list[dict]:
+    """Keep one-based source positions even across malformed SD records."""
+    if path.suffix.lower() not in {".sd", ".sdf"}:
+        raise ValueError("Expected an SDF file")
+    records = []
+    with path.open("rb") as stream:
+        block = []
+        for line in stream:
+            if line.strip() == b"$$$$":
+                records.append(_parse_sd_record(block, len(records) + 1))
+                block = []
+            else:
+                block.append(line)
+        if any(line.strip() for line in block):
+            records.append(_parse_sd_record(block, len(records) + 1))
+    if not records:
+        raise ValueError("Empty SDF file")
+    return records
+
+
+def _parse_sd_record(lines: list[bytes], index: int) -> dict:
+    try:
+        record = BytesIO(b"".join(lines) + b"$$$$\n")
+        mol = next(Chem.ForwardSDMolSupplier(record, removeHs=False), None)
+        if mol is None or not mol.GetNumAtoms():
+            raise ValueError("Unreadable or empty SDF record")
+        name = mol.GetProp("_Name") if mol.HasProp("_Name") else ""
+        if not name and mol.HasProp("name"):
+            name = mol.GetProp("name")
+        return {"source_record": index, "name": name or None, "mol": mol,
+                "smiles": Chem.MolToSmiles(mol)}
+    except (ValueError, RuntimeError, KeyError) as exc:
+        return dict(source_record=index, error=str(exc))
 
 
 def load_structure_file(path: Path) -> list[dict[str, str | None | Chem.Mol]]:

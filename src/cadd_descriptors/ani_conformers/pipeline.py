@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
 import logging
+from typing import TYPE_CHECKING, Any
+
 from rdkit import Chem
-import torch
 
 from cadd_descriptors.ani_utils import (
     ConformerSettings,
@@ -15,6 +15,10 @@ from cadd_descriptors.ani_utils import (
     seed_everything,
     select_top_n_by_ani,
 )
+from cadd_descriptors.conformers.generation import extract_conformer_mol
+
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger(__name__)
 
@@ -22,15 +26,6 @@ __all__ = [
     "extract_conformer_mol",
     "pipeline_ranked_conformers",
 ]
-
-
-def extract_conformer_mol(mol: Chem.Mol, conf_id: int) -> Chem.Mol:
-    """Create a molecule copy containing only the specified conformer."""
-    mol_copy = Chem.Mol(mol)
-    mol_copy.RemoveAllConformers()
-    conf = Chem.Conformer(mol.GetConformer(conf_id))
-    mol_copy.AddConformer(conf, assignId=True)
-    return mol_copy
 
 
 def pipeline_ranked_conformers(

@@ -31,15 +31,26 @@ TABLES = {
         SOURCE,
         Column(
             "boltzmann_avg_psa",
-            "Legacy Boltzmann PSA (unclassified atoms may have zero radius)",
+            "Boltzmann-weighted polar solvent-accessible area (van der Waals radii)",
             unit="Å²",
         ),
+        Column("surface_method", "Surface definition"),
     ),
     "ranked_conformers_csv": (
         SOURCE,
         Column("rank", "rank within seed", ranking="ascending"),
         Column("sdf_record", "ranked_conformers_sdf:one_based_record"),
         Column("ani_energy_hartree", "ANI energy", unit="Hartree", ranking="ascending"),
+    ),
+    "energies_csv": (
+        SOURCE, Column("formal_charge", "Net charge", unit="e"),
+        Column("energy_ev", "AIMNet2 energy", unit="eV"),
+        Column("energy_hartree", "AIMNet2 energy", unit="Hartree"),
+        Column("energy_kcal_mol", "AIMNet2 energy", unit="kcal/mol"),
+    ),
+    "atomic_charges_csv": (
+        SOURCE, Column("atom_index", "One-based input atom"), Column("element", "Element"),
+        Column("charge_e", "Atomic partial charge", unit="e"),
     ),
     "assignments_csv": (
         SOURCE,
@@ -61,16 +72,27 @@ TABLES = {
 }
 
 
-def describe(port: OutputPort) -> OutputPort:
+def describe(port: OutputPort, *, aimnet2: bool = False) -> OutputPort:
     """Describe worker data independently of mutable file names."""
     key = port.result_path_key
     if key in TABLES:
+        columns = TABLES[key]
+        if aimnet2 and key == "ranked_conformers_csv":
+            columns = (*columns[:-1],
+                       Column("aimnet2_energy_hartree", "AIMNet2 energy", unit="Hartree", ranking="ascending"),
+                       Column("aimnet2_relative_energy_kcal_mol", "Within-molecule relative energy", unit="kcal/mol"),
+                       Column("optimization_steps", "AIMNet2 optimization steps"))
+        if aimnet2 and key in {"ranked_conformers_csv", "results_csv"}:
+            columns += (
+                Column("optimize_geometry", "AIMNet2 geometry optimization"),
+                Column("water_count", "Temporary waters during optimization"),
+            )
         metadata = OutputSemantics(
             key,
             "csv",
             "table",
             records_per_item=ROWS,
-            columns=TABLES[key],
+            columns=columns,
             ordering="unspecified" if key == "centroids_csv" else "source",
         )
     elif key == "ranked_conformers_sdf":
@@ -130,6 +152,9 @@ def inspect(
                     if len(row) != len(header):
                         raise ValueError(f"Malformed record {ordinal}")
                     positions.append(ordinal)
+    elif tool.name.startswith("aimnet2-") and name == "structure_file":
+        from .inputs import read_sdf_records
+        positions = [row["source_record"] for row in read_sdf_records(value)]
     elif tool.name == "dimorphite":
         config = tool.config_cls(**{name: value}, smiles_column=column)
         return Item(format=fmt, records=tuple(row["id"] for row in config.input_records()))
@@ -187,7 +212,7 @@ def configure(tool: type, packages: tuple[str, ...]) -> None:
             )
     tool.host_input_ports = tuple(ports)
     tool.host_output_ports = tuple(
-        describe(p) for p in tool.output_ports if p.name not in {"log", "planning_json"}
+        describe(p, aimnet2="aimnet" in packages) for p in tool.output_ports if p.name not in {"log", "planning_json"}
     )
     excluded = {
         *BaseConfig.model_fields,
@@ -202,13 +227,22 @@ def configure(tool: type, packages: tuple[str, ...]) -> None:
         Requirement(kind="package", name=package, remedy=f"Install {package}")
         for package in ("rdkit", *packages)
     )
+    planning = dependencies
+    if "aimnet" in packages:
+        from .potentials.aimnet2 import INSTALL
+        planning = (dependencies[0],)
+        dependencies = (*planning, Requirement(kind="python", name="Python", versions=">=3.11", remedy=INSTALL),
+                        Requirement(kind="package", name="aimnet", versions="==0.2.6", remedy=INSTALL),
+                        Requirement(kind="package", name="torch", versions=">=2.10", remedy=INSTALL))
+        if "optimize_geometry" in tool.config_cls.model_fields:
+            dependencies += (Requirement(kind="package", name="ase", versions=">=3.27,<4", remedy=INSTALL),)
     tool.host_spec = HostSpec(
         editable=tuple(
             key
             for key in tool.config_cls.model_fields
             if key not in excluded and not key.endswith("_filename")
         ),
-        requirements=Requirements(planning=dependencies, local=dependencies),
+        requirements=Requirements(planning=planning, local=dependencies),
         setup=Capabilities(optional=("workbench.v1",)),
         execution=Capabilities(),
         results=Capabilities(),
