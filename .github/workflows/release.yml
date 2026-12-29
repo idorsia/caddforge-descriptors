@@ -32,6 +32,8 @@ jobs:
           IS_RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: python scripts/check_release.py .
+      - name: Verify ADMET-AI distribution contents
+        run: python scripts/check_admet.py dist/*
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: distributions
@@ -67,7 +69,8 @@ jobs:
         shell: bash
         run: |-
           python -m pip --isolated install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch==2.8.0+cpu'
-          python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple dist/*.whl
+          wheels=(dist/*.whl)
+          python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple "${wheels[0]}[admet]"
           python -m pip --isolated install --index-url https://pypi.org/simple pytest packaging 'tomli; python_version < "3.11"'
       - name: Test installed wheel outside the checkout
         env:

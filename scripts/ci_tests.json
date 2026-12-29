@@ -3,6 +3,7 @@
     "cadd_descriptors"
   ],
   "tests": [
+    "tests/test_admet_ai.py",
     "tests/test_placeholder_descriptors.py",
     "tests/test_host_profiles.py",
     "tests/test_cluster_molecules_workflow.py",

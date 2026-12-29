@@ -9,11 +9,31 @@ the former `caddforge` core distribution before installing renamed core and upda
 `caddforge-descriptors` provides descriptor and clustering workflows as plugins for the CADDForge framework.
 
 ## Implemented Tools
+- [`admet-ai`](#admet-ai-v201)
 - [`ani-psa`](#tool-ani-psa)
 - [`ani-conformers`](#tool-ani-conformers)
 - [`cluster-molecules`](#tool-cluster-molecules)
 - [`dimorphite`](#tool-dimorphite)
 - [`phesa`](#tool-phesa)
+
+## ADMET-AI v2.0.1
+
+Install `python -m pip install 'caddforge-descriptors[admet]'` with Python 3.11+
+and run `caddforge run descriptors admet-ai --config admet.yaml` with
+`smiles: CCO` or `smiles_file: library.csv`. Use `include_physchem: false`
+to omit the 11 calculated properties. The 41 model endpoints are always returned.
+No reference population, percentiles or network access are required.
+
+The [upstream archive](https://doi.org/10.5281/zenodo.18728250) is marked MIT.
+The ten bundled checkpoints have no separate license statement. See the
+[original license](src/cadd_descriptors/admet_ai/LICENSE.txt) and
+[asset manifest](src/cadd_descriptors/admet_ai/manifest.json).
+The local implementation adapts ensemble evaluation for bounded streaming
+and removes progress bars from the RDKit calculations. It omits all DrugBank
+files and comparison logic. To reproduce the approved assets, run
+`python scripts/import_admet.py /path/to/original.zip` outside release builds.
+The independent parity fixture uses the four SMILES in `tests/admet_reference.csv`
+with upstream `ADMETModel(drugbank_path=None, num_workers=0)` on CPU.
 
 ## Tool: `ani-psa`
 

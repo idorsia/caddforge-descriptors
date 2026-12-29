@@ -10,6 +10,7 @@ def test_package_exposes_only_supported_descriptor_plugins() -> None:
         if isinstance(cls, type) and ToolPlugin in cls.__mro__[1:]
     }
     assert plugins == {
+        "admet-ai",
         "ani-psa",
         "ani-conformers",
         "cluster-molecules",
